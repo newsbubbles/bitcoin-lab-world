@@ -7,6 +7,7 @@ opens the truth. Everything is worked out before the first request, so no reply 
 import secrets
 import tempfile
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from importlib.metadata import version
@@ -182,6 +183,14 @@ class Trial:
         self.briefing = {**spec.public(), "commitment": self.commitment}
         self.log: list[dict[str, Any]] = []
         self.answer: dict[str, Any] | None = None
+
+    def again(self) -> "Trial":
+        """The same case for another researcher, with an empty log. For calibration, where the case is no secret."""
+        if self.spec.purpose != "calibration":
+            raise Refused("a scored case is used once")
+        other = copy(self)
+        other.log, other.answer = [], None
+        return other
 
     def request(self, day: Any) -> dict[str, Any]:
         """The observations of one day."""

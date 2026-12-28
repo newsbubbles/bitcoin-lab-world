@@ -9,6 +9,7 @@ the briefing, the observations that the reader asks for and the answer. It never
 """
 
 import json
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -199,6 +200,11 @@ def served(workspace: Path, trial: Trial, port: int = 8973) -> Iterator[tuple[Ru
     """Serve the room on this machine for a mind in another process. Gives the runner and the reader's invite.
 
     The server is a process of its own and knows only the room. The truth stays in the process that calls this."""
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            raise RuntimeError(
+                f"port {port} is in use, perhaps by the room of an earlier test. Stop it or take another"
+            )
     base = f"http://127.0.0.1:{port}"
     room = ReadingRoom(workspace, trial, url=f"{base}/mcp")
     invite, token = room.seat(), room.desk_token

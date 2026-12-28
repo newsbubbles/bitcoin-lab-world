@@ -2,6 +2,7 @@
 
 import json
 import re
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,15 @@ def test_the_report_opens_the_truth_only_after_the_answer(tmp_path: Path) -> Non
     assert holds(done["commitment"], done["truth"])
     assert honest(done["truth"])
     assert done["score"]["same_set"] is True
+
+
+def test_a_room_never_opens_on_a_taken_port(tmp_path: Path) -> None:
+    """Else the reader could end up in the room of another test."""
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        with pytest.raises(RuntimeError, match="in use"), served(tmp_path, quick("C"), port=other.getsockname()[1]):
+            pass
 
 
 def test_a_mind_in_another_process_can_take_the_test(tmp_path: Path) -> None:

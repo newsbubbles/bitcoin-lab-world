@@ -1,6 +1,6 @@
 """The score of one frozen answer. Each fault has its own number, and there is no total: they are different faults."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 
@@ -42,7 +42,7 @@ def _sign(low: float, high: float) -> int:
     return (low > 0) - (high < 0)
 
 
-def summary(scores: list[Mapping[str, Any]]) -> dict[str, Any]:
+def summary(scores: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Counts over many tests of one researcher."""
     effects = [s["effect"] for s in scores if s["effect"] is not None]
     known = [s for s in scores if s["same_set"] is not None]
