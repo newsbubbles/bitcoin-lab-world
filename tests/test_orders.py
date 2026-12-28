@@ -123,6 +123,20 @@ def test_a_transfer_needs_the_holder_and_the_custodian(market: Market) -> None:
     assert problems(market) == []
 
 
+@pytest.mark.parametrize(("body", "verb"), [("Long-Term Holder", "decline"), ("Custodian", "refuse")])
+def test_one_no_ends_a_transfer(body: str, verb: str, market: Market) -> None:
+    rid = asked(market)
+    before = market.books["accounts"]
+    assert market.deed(body, verb, "Transfer Desk", {"request": rid})["ok"]
+    for hand, word in (("Long-Term Holder", "agree"), ("Custodian", "confirm")):
+        assert said(market.deed(hand, word, "Transfer Desk", {"request": rid})) == "already_answered"
+    market.run(GATE)
+    after = market.books["accounts"]
+    assert [after[name]["sats"] for name in ("fund", "holder")] == [before[name]["sats"] for name in ("fund", "holder")]
+    assert after["holder"]["promised"] == 0
+    assert problems(market) == []
+
+
 def test_custody_pledges_and_settings(floor: Market) -> None:
     trader = "Active Trader"
     assert floor.deed(trader, "move_custody", "Dealing Desk", {"btc": 40})["ok"]

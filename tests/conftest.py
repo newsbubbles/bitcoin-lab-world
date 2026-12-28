@@ -1,13 +1,23 @@
-"""Shared helpers. A thirty-day run takes a few seconds, so each test process keeps the runs that it made."""
+"""Shared helpers. A thirty-day run takes a few seconds, so each test process keeps the runs that it made.
 
+Every fuzz test draws new cases each time it runs. A failure prints the smallest case that still fails: keep it as a
+plain test. `--hypothesis-seed=N` makes a run repeatable, and `FUZZ=10` in the environment makes it ten times as long.
+"""
+
+import os
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, settings
 
 from lab_world.branches import branch
 from lab_world.session import Market
+
+DEPTH = int(os.environ.get("FUZZ", "1"))
+settings.register_profile("fuzz", max_examples=40 * DEPTH, deadline=None, suppress_health_check=list(HealthCheck))
+settings.load_profile("fuzz")
 
 Runs = Callable[[str], Market]
 

@@ -37,6 +37,9 @@ def verify(books, data):
     r = data.get("receipt")
     if not isinstance(new, dict) or not isinstance(r, dict) or not isinstance(r.get("ledger"), dict):
         return "the answer is incomplete"
+    sealed = dict(r)
+    if sealed.pop("receipt_id", None) != digest(sealed):
+        return "the receipt is not the one that was sealed"
     asked = asked_snapshot(books)
     if r.get("day") != q["day"] or digest(asked) != r.get("before_sha256"):
         return "the receipt starts from another state"
@@ -48,6 +51,8 @@ def verify(books, data):
     s = new.get("state")
     if not isinstance(s, dict) or not numbers(s, ["day", "price_usd", "supply_btc"]) or s["day"] != q["day"]:
         return "the new state is of another day"
+    if s["price_usd"] <= 0:
+        return "the day closed without a price"
     if new.get("mechanism") != asked["mechanism"] or new.get("profile") != asked["profile"]:
         return "the settings changed without an order"
     if not numbers(s.get("holdings_btc"), COHORTS) or not numbers(led, ["opening_price_usd", "execution_price_usd", "issued_btc"]):
@@ -66,7 +71,7 @@ def verify(books, data):
         held[t["source"]] -= t["btc"]
         held[t["target"]] += t["btc"]
     for f in led["flows"]:
-        if not numbers(f, ["usd_m"]) or f.get("owner") not in COHORTS:
+        if not numbers(f, ["usd_m"]) or f.get("owner") not in COHORTS or not isinstance(f.get("label"), str):
             return "a flow makes no sense"
     for c in COHORTS:
         if not same(held[c], s["holdings_btc"][c], 0.00001) or s["holdings_btc"][c] < 0:
