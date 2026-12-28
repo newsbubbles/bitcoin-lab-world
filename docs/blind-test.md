@@ -90,6 +90,8 @@ A witness is somebody who holds both hashes in a place that the runner cannot wr
 
 The reader's brief tells it to write down the commitment and the receipt. Afterwards, compare the witness's copies, not the runner's: `lab-world check report.json --commitment <the witness's> --receipt <the witness's>`. If the witness has no receipt from before the opening, do not count the test.
 
+Keep the commit of this repository with them: `git rev-parse HEAD`, in a folder without changes. Its `uv.lock` names the exact commits of the Lab and of Embody. The version numbers alone do not, because the code can change while they stay the same. The format of a report also changes sometimes, and `check` only reads the format of its own commit. So check an old report with the commit that made it.
+
 ## Send in a mind
 
 Any program that can take a seat in an Embody world can take the test. With [body-harness](https://github.com/newsbubbles/body-harness):
