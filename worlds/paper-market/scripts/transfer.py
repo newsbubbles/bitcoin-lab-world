@@ -8,14 +8,20 @@ def check(ctx):
     books = books_of(ctx)
     p = ctx.params or {}
     if ctx.verb == "transfer_in_kind":
-        if ctx.self.type != "phone":
-            return refuse("ask_by_line", "a transfer is asked for on the fund's line", "the fund's office has it", "place")
+        if ctx.self.state.ends != "custody":
+            return refuse("wrong_line", "this line does not go to the custodian", "the fund's office has one that does", "line")
         if not ctx.self.state.working:
             return refuse("line_down", "the line is dead", "wait until it is mended", "line")
         dollars = whole(p.get("usd"))
         if dollars is None or int(round(dollars * 100)) < 1:
             return refuse("bad_amount", "a transfer needs a value in dollars, above zero", "give params usd", "usd")
         return True
+    # Who may ask comes first, so a stranger does not learn here whether a paper exists.
+    if ctx.verb in ["agree", "decline"]:
+        if ctx.actor.state.role != "holder":
+            return refuse("not_the_giver", "only the one who gives the coins can answer that", "", "account")
+    elif ctx.actor.state.role != "custodian":
+        return refuse("not_custodian", "only the custodian can speak for the coins", "", "account")
     r = (books.state.requests or {}).get(str(p.get("request")))
     if r is None:
         return refuse("no_such_request", "no request of that name lies on this desk", "read your papers for its name", "request")
@@ -26,8 +32,6 @@ def check(ctx):
         if r["stage"] != "asked":
             return refuse("already_answered", "that request has its answer", "", "request")
         return True
-    if ctx.actor.state.role != "custodian":
-        return refuse("not_custodian", "only the custodian can speak for the coins", "", "account")
     if r["stage"] not in ["asked", "agreed"]:
         return refuse("already_answered", "that request has its answer", "", "request")
     if ctx.verb == "refuse":

@@ -106,20 +106,25 @@ def problem(ctx, books, account, kind, params):
         return None
     return refuse("unknown_order", "the desk does not know that kind of order", "", "kind")
 
+def next_name(ctx, books, account):
+    # Papers are numbered per account. One count for all would tell each owner how much paper the others hand in.
+    n = books.state.accounts[account]["papers"] + 1
+    ctx.patch(books, {"accounts": {account: {"papers": n}}})
+    return account + "-" + str(n)
+
 def accept(ctx, books, account, kind, params):
-    count = books.state.order_count + 1
-    oid = account + "-" + str(count)
+    oid = next_name(ctx, books, account)
     a = books.state.accounts[account]
     order = {"account": account, "kind": kind, "day": books.state.day}
     if kind == "pledge":
         sats = int(params["btc"] * SAT)
-        ctx.patch(books, {"order_count": count, "accounts": {account: {"pledged": a["pledged"] + sats}},
+        ctx.patch(books, {"accounts": {account: {"pledged": a["pledged"] + sats}},
                           "pledges": {oid: {"by": account, "to": params["to"], "sats": sats}}})
         return oid
     if kind == "release":
         held = books.state.pledges[str(params["pledge"])]
         owner = books.state.accounts[held["by"]]
-        ctx.patch(books, {"order_count": count, "accounts": {held["by"]: {"pledged": owner["pledged"] - held["sats"]}},
+        ctx.patch(books, {"accounts": {held["by"]: {"pledged": owner["pledged"] - held["sats"]}},
                           "pledges": {str(params["pledge"]): None}})
         return oid
     if kind in ["buy", "sell"]:
@@ -134,7 +139,7 @@ def accept(ctx, books, account, kind, params):
         order["value"] = params["pct"]
     elif kind == "set_depth":
         order["value"] = params["usd_m"]
-    ctx.patch(books, {"order_count": count, "orders": {oid: order}})
+    ctx.patch(books, {"orders": {oid: order}})
     return oid
 
 def answer_note(ctx, oid, kind, why):

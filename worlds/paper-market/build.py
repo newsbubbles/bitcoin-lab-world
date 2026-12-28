@@ -43,22 +43,22 @@ SECRET = {
     "clerk": [],
     "board": ["latest", "waiting"],
     "wire": ["place_key", "delay_s", "working", "latest", "waiting"],
-    "phone": ["delay_s", "working", "latest", "waiting"],
+    "phone": ["ends", "delay_s", "working", "latest", "waiting"],
     "desk": ["delay_s", "working", "latest", "waiting"],
     "transfer_desk": ["latest", "waiting"],
     "switchboard": [],
     "clearing_house": ["oracle", "programmed"],
-    "books": ["accounts", "orders", "order_count", "requests", "pledges", "gate", "phase", "day", "settled_day",
+    "books": ["accounts", "orders", "requests", "pledges", "gate", "phase", "day", "settled_day",
               "snapshot", "experiment_seed", "background", "question", "rest_of_market", "issuance_btc"],
 }
 DEFAULTS = {
     "actor": {"account": None, "role": "visitor", "seen": {}, "learned": 0, "plan": {}, "config": {}},
     "board": {"latest": {}, "waiting": []},
     "wire": {"place_key": "", "delay_s": 1800, "working": True, "latest": {}, "waiting": []},
-    "phone": {"delay_s": 600, "working": True, "latest": {}, "waiting": []},
+    "phone": {"ends": "", "delay_s": 600, "working": True, "latest": {}, "waiting": []},
     "desk": {"delay_s": 0, "working": True, "latest": {}, "waiting": []},
     "transfer_desk": {"latest": {}, "waiting": []},
-    "books": {"accounts": {}, "orders": {}, "order_count": 0, "requests": {}, "pledges": {}, "gate": {},
+    "books": {"accounts": {}, "orders": {}, "requests": {}, "pledges": {}, "gate": {},
               "phase": "closed", "day": 0, "settled_day": 0, "snapshot": None, "experiment_seed": "", "background": {},
               "question": None, "rest_of_market": 0, "issuance_btc": 450.0},
 }
@@ -178,15 +178,16 @@ CAST = {
                 "talk to the people you meet."),
 }
 
+# Type, place, where it comes from or goes to, description. A wire brings news to its own place; a phone ends at one.
 LINES = {
     "Trading Floor wire": ("wire", "Trading Floor", "floor", "A news wire from the square."),
     "Custody wire": ("wire", "Custodian's Office", "custody", "A news wire from the square."),
     "Fund wire": ("wire", "Fund's Office", "fund", "A news wire from the square."),
     "Mine wire": ("wire", "Mine", "mine", "A news wire from the square."),
-    "Fund floor line": ("phone", "Fund's Office", None, "A line to the trading floor."),
-    "Fund custody line": ("phone", "Fund's Office", None, "A line to the custodian."),
-    "Custody floor line": ("phone", "Custodian's Office", None, "A line to the trading floor."),
-    "Mine floor line": ("phone", "Mine", None, "A line to the trading floor."),
+    "Fund floor line": ("phone", "Fund's Office", "floor", "A line to the trading floor."),
+    "Fund custody line": ("phone", "Fund's Office", "custody", "A line to the custodian."),
+    "Custody floor line": ("phone", "Custodian's Office", "floor", "A line to the trading floor."),
+    "Mine floor line": ("phone", "Mine", "floor", "A line to the trading floor."),
 }
 
 SAT = 100_000_000
@@ -196,7 +197,7 @@ def account(cohort, btc=0, usd=0, **more):
     """One row of the books. Money in whole cents, coins in whole satoshis."""
     return {"cohort": cohort, "sats": btc * SAT, "on_exchange": 0, "pledged": 0, "promised": 0, "available": usd * 100,
             "reserved": 0, "credited": 0, "transit": {}, "funding": {}, "daily_cost": 0, "unpaid": 0, "needs_gate": False,
-            **more}
+            "papers": 0,             **more}
 
 
 # The miner and the market maker stand for their whole group, so their coins are read from the Lab's totals.
@@ -223,7 +224,7 @@ def populate(s):
     s.spawn("transfer_desk", place["Custodian's Office"], "Transfer Desk",
             state={"description": "Papers for coins that change owner in kind."})
     for name, (type_, where, key, text) in LINES.items():
-        s.spawn(type_, place[where], name, state={"description": text, **({"place_key": key} if key else {})})
+        s.spawn(type_, place[where], name, state={"description": text, ("place_key" if type_ == "wire" else "ends"): key})
 
     back = s.spawn("place", root, "Back Room", state={"description": "Where the market is settled.", "hidden": True})["id"]
     s.spawn("switchboard", back, "Switchboard", state={"description": "Where the lines meet.", "hidden": True})

@@ -59,9 +59,8 @@ def request_arrives(ctx, m, line):
         send(ctx, line, {"type": "private", "who": m["who"], "note": answer_note(ctx, None, "transfer_in_kind", why)})
         return None
     giver = [n for n in sorted(accounts) if accounts[n]["cohort"] == "sticky"][0]
-    count = books.state.order_count + 1
-    rid = "request-" + str(count)
-    ctx.patch(books, {"order_count": count, "requests": {rid: {"giver": giver, "taker": taker, "cents": m["cents"],
+    rid = next_name(ctx, books, taker)
+    ctx.patch(books, {"requests": {rid: {"giver": giver, "taker": taker, "cents": m["cents"],
                                                                "stage": "asked", "day": books.state.day}}})
     note = observation(ctx, "request", {"request": rid, "usd": m["cents"] / 100, "giver": giver, "taker": taker,
                                         "stage": "asked"}, "USD", "claim", "one transfer in kind", "reported",

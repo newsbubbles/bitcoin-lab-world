@@ -10,6 +10,8 @@ def check(ctx):
         return True if why is None else why
     if ctx.actor.type != "actor":
         return refuse("no_account", "the line is for those who work here", "", "account")
+    if ctx.self.state.ends != "floor":
+        return refuse("wrong_line", "this line does not go to the trading floor", "take the one that does", "line")
     if not ctx.self.state.working:
         return refuse("line_down", "the line is dead", "walk to the trading floor, or wait until it is mended", "line")
     return True
