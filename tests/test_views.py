@@ -4,13 +4,16 @@ The main test hides a mark in every secret of every thing, puts each body in eac
 marks through every door that a player has. A mark may only come out for the body that owns it."""
 
 import json
+import re
 import runpy
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from embody.ops import Session
+from embody.testing import built
 from embody.world import Rejected
 
 from lab_world.branches import branch
@@ -186,3 +189,31 @@ def test_a_stranger_learns_nothing_at_the_transfer_desk(market: Market) -> None:
         none = market.deed("Visitor", verb, "Transfer Desk", {"request": "request-2"})
         assert real == none
         assert not real["ok"]
+
+
+def test_the_handbook_page_is_there_and_true(tmp_path: Path) -> None:
+    """A seat can read the page, and every verb, place and thing that it names is in the world."""
+    home = tmp_path / "worlds" / "paper-market"
+    shutil.copytree(WORLD, home)
+    engine, gm = built(home, tmp_path)
+    ids = {row["name"]: row["id"] for row in gm.find(limit=100)}
+    seat = engine.session_for_token(gm.invite("player", entity=ids["Visitor"], label="reader")["token"])
+    assert seat is not None
+    seat.join()
+    assert "paper-market.md" in json.dumps(seat.handbook())
+    assert "A seat in the paper market" in json.dumps(seat.handbook("paper-market.md"))
+
+    page = (WORLD / "handbook" / "paper-market.md").read_text(encoding="utf-8")
+    params = {"usd", "btc", "to", "pct", "usd_m"}
+    verbs = {"go", "tell", "read", "agree", "decline", "confirm", "refuse", "transfer_in_kind", *BUILD["ORDERS"]}
+    engine_words = {"perceive()", "say"}
+    named = set(re.findall(r"`([^`]+)`", page))
+    assert named == verbs | params | engine_words
+    actions = {verb for kind in ("actor", "board", "desk", "phone", "transfer_desk") for verb in actions_of(gm, kind)}
+    assert verbs <= actions
+    for name in ("Notice Board", "Dealing Desk", "Transfer Desk", *BUILD["PLACES"]):
+        assert name in page and name in ids, name
+
+
+def actions_of(gm: Session, kind: str) -> set[str]:
+    return set(next(row for row in gm.schemas() if row["id"] == kind)["actions"])
