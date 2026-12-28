@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from bitcoin_lab.receipts import digest as state_digest
 
 from lab_world.blind.cases import (
     BRANCHES,
+    MEANS,
     RANGES,
     Draw,
     bank,
@@ -35,7 +37,7 @@ from lab_world.study import histories
 from lab_world.views import history
 
 FORMAT = "bitcoin-lab-world/blind/1"
-NOTE_CHARS = 4000
+NOTE_CHARS = 1500
 KEY_BYTES = 32
 
 
@@ -74,7 +76,8 @@ class Spec:
             "format": FORMAT,
             **asdict(self),
             "shows": MASKS[self.mask].says,
-            "branches": list(BRANCHES),
+            "model": f"bitcoin-lab {version('bitcoin-lab')}, noise 0, and a random background flow of active owners",
+            "branches": dict(MEANS),
             "ranges": {name: list(limits) for name, limits in RANGES.items()},
             "event": {"day": GATE, "usd": SIZE_USD},
             "looks": "back: every observation of all days is on offer at once, so this is not a forecast",
@@ -166,7 +169,9 @@ def truth_of(spec: Spec, key: bytes, nonce: str, in_world: bool = True) -> tuple
 
 
 class Trial:
-    """The runner's side of one test. Only `briefing`, `commitment`, `request` and `submit` are for the researcher."""
+    """The runner's side of one test.
+
+    Only `briefing`, `commitment`, `request`, `days` and `submit` are for the researcher."""
 
     def __init__(self, spec: Spec, key: bytes | None = None, nonce: str | None = None, in_world: bool = True) -> None:
         key = secrets.token_bytes(KEY_BYTES) if key is None else key
@@ -180,13 +185,20 @@ class Trial:
 
     def request(self, day: Any) -> dict[str, Any]:
         """The observations of one day."""
+        return self.days(day, day)[0]
+
+    def days(self, first: Any, last: Any) -> list[dict[str, Any]]:
+        """The observations of a row of days, the first and the last one included."""
         if self.answer is not None:
             raise Refused("the answer is in, so the desk is closed")
-        if isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= self.spec.days:
+        if any(
+            isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= self.spec.days for day in (first, last)
+        ):
             raise Refused(f"ask for a day from 1 to {self.spec.days}")
-        self.log.append({"request": day})
-        out: dict[str, Any] = dict(self.__release[day - 1])
-        return out
+        if last < first:
+            raise Refused("the last day comes before the first one")
+        self.log.append({"request": [first, last]})
+        return [dict(row) for row in self.__release[first - 1 : last]]
 
     def submit(self, answer: Any) -> dict[str, Any]:
         """Freeze one answer. It cannot be changed after this."""

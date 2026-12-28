@@ -31,6 +31,15 @@ ON_GATE_DAY: Mapping[str, Mapping[str, float]] = MappingProxyType(
     }
 )
 """What each branch adds to the totals of the gate day."""
+MEANS: Mapping[str, str] = MappingProxyType(
+    {
+        "A": "nothing happens on the event day",
+        "C": "a fund buys coins on the market with new cash",
+        "C2": "a fund buys coins on the market, and a long-term holder sells the same amount there on the same day",
+        "D": "a long-term holder gives a fund the same amount in coins, with no purchase and no payment",
+    }
+)
+"""The branches in plain words, for the briefing."""
 ISSUANCE_BTC = 450.0
 RANGES: Mapping[str, tuple[int, int]] = MappingProxyType(
     {

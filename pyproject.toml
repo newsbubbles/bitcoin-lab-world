@@ -13,6 +13,10 @@ license-files = ["LICENSE"]
 authors = [{ name = "Nathaniel Gibson" }]
 dependencies = ["bitcoin-lab", "embody-engine"]
 
+[project.optional-dependencies]
+# To serve the reading room to a mind in another process.
+served = ["embody-engine[mcp]"]
+
 [project.scripts]
 lab-world = "lab_world.cli:main"
 
@@ -22,6 +26,7 @@ embody-engine = { git = "https://github.com/newsbubbles/embody", rev = "b7cc9a7"
 
 [dependency-groups]
 dev = [
+    "embody-engine[mcp]",
     "pytest>=8.3",
     "hypothesis>=6.120",
     "mypy>=1.14",
