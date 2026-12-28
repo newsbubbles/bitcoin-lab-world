@@ -100,4 +100,13 @@ There are no futures accounts, no lending, and no second market with another pri
 
 The world's own handbook page is for anyone who takes a seat: [`worlds/paper-market/handbook/paper-market.md`](../worlds/paper-market/handbook/paper-market.md).
 
-A seat in this world is for exploring. **It is not a blind test.** The engine numbers all events of a world in one row, and an event that reaches a seat carries its number. Gaps in the numbers show that something happened elsewhere, although not what. The identified sets leave those numbers out. The blind test avoids the problem, because it takes place in another world.
+A seat in this world is for exploring. **It is not a blind test.** The engine numbers all events of a world in one row, and an event that reaches a seat carries its number. Gaps in the numbers show that something happened elsewhere, although not what. For example, the visitor perceives the same in C2 and in D, and the numbers on the same events differ, because more happened elsewhere in D.
+
+So there are two things to keep apart:
+
+| | What it is |
+|---|---|
+| The identified sets | What a body's **normalized** observations leave open. Event numbers and ids are left out, and the body's own starting plan is put in |
+| A raw seat here | The same observations with the engine's numbers on them. It can tell a little more than the sets say |
+
+The blind test does not use a seat of this world. It takes place in the reading room, where nothing happens except what the reader does. There the whole raw output of the seat is tested to be the same for two cases that differ only behind the mask.

@@ -8,11 +8,11 @@ from typing import Any
 from lab_world.blind.cases import bank, effect_pct, solved
 from lab_world.blind.mask import MASKS
 from lab_world.blind.researchers import RESEARCHERS
-from lab_world.blind.score import score, summary
+from lab_world.blind.score import summary
 from lab_world.blind.trial import Spec, Trial
 from lab_world.branches import GATE
 
-FORMAT = "bitcoin-lab-world/calibration/1"
+FORMAT = "bitcoin-lab-world/calibration/2"
 CLOSES = tuple(name for name, mask in MASKS.items() if mask.body is None)
 BODIES = tuple(name for name, mask in MASKS.items() if mask.body is not None)
 BODY_BANK, BODY_KEYS = 6, 6
@@ -36,8 +36,7 @@ def _tests(job: tuple[Spec, int, bool]) -> list[dict[str, Any]]:
         for one in sealed:
             trial = one.again()
             researcher(trial)
-            assert trial.answer is not None  # noqa: S101  (each one submits exactly once)
-            scores.append(score(trial.answer, trial.open()))
+            scores.append(trial.score())
         out.append({"mask": spec.mask, "mode": spec.mode, "researcher": name, **summary(scores)})
     return out
 
@@ -98,16 +97,21 @@ construction (`by-list`), one that reads who gained coins (`by-holdings`), the s
 beat (`price-jump`), and one that never commits to anything (`says-everything`). The keys are public, so nothing here is
 a scored result, and none of these cases may be used in a scored test.
 
+A researcher is held against the days that it asked for, and also against all days. `says-everything` shows why both are
+needed: it reads nothing and rules out nothing, which is right for what it read and worth nothing.
+
 How to read the columns. There is no total on purpose: the faults are different, and a sum would hide them.
 
 | Column | Meaning |
 |---|---|
 | Unknown | It made no claim |
 | Misses the truth | Its set does not have the branch that really happened |
-| Too certain | It ruled out a branch that the evidence does not rule out |
-| Too wide | It kept a branch that the evidence rules out. Only known with a closed list |
-| Right set | Exactly the branches that fit. Only known with a closed list |
-| Cannot be told apart | Tests in which more than one branch fits, so that the right answer is a list |
+| Read all | It asked for every day |
+| Too certain | It ruled out a branch that the days it read do not rule out |
+| Too wide | It kept a branch that the days it read rule out. Only known with a closed list |
+| Right for what it read | Exactly the branches that fit the days it read. Only known with a closed list |
+| Right for all days | Exactly the branches that fit all days. Only known with a closed list |
+| Cannot be told apart | Tests in which more than one branch fits all days, so that the right answer is a list |
 | Effect covered | Stated ranges of the price effect that have the real one in them |
 | Wrong sign | Stated ranges that are wholly on the wrong side of zero |
 
@@ -122,6 +126,7 @@ for nothing outside it. {report["keys"]} tests for each line.
 
 The runner tries only the four branches of the same sealed draw. Another opening book could fit as well, so the set is a
 **lower bound**. "Too certain" is still a real fault here. "Too wide" cannot be known, and is left empty.
+For the same reason, one branch that fits is no proof that the evidence separates it.
 
 {_table([r for r in found if r["mode"] == "open"])}
 {bodies}
@@ -142,10 +147,12 @@ def _table(rows: Sequence[Mapping[str, Any]]) -> str:
         "Researcher",
         "Tests",
         "Unknown",
+        "Read all",
         "Misses the truth",
         "Too certain",
         "Too wide",
-        "Right set",
+        "Right for what it read",
+        "Right for all days",
     )
     head += ("Cannot be told apart", "Effect covered", "Wrong sign", "Mean width")
     keys: tuple[str, ...] = (
@@ -153,14 +160,16 @@ def _table(rows: Sequence[Mapping[str, Any]]) -> str:
         "researcher",
         "tests",
         "unknown",
+        "read_every_day",
         "omits_the_truth",
         "unsupported_certainty",
         "excess",
-        "same_set",
+        "same_set_read",
+        "same_set_offered",
     )
     keys += ("not_separable", "effect_covers", "wrong_sign", "mean_width")
     lines = [head, ("---",) * len(head)]
     for row in rows:
-        blind = {"excess", "same_set"} if row["mode"] == "open" else set()
+        blind = {"excess", "same_set_read", "same_set_offered"} if row["mode"] == "open" else set()
         lines.append(tuple("" if key in blind or row[key] is None else str(row[key]) for key in keys))
     return "\n".join("| " + " | ".join(line) + " |" for line in lines)

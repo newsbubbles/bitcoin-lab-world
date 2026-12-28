@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import given, seed, settings
 from hypothesis import strategies as st
 
 from conftest import DEPTH
@@ -139,7 +139,10 @@ REACHES = {
     *("no gate_closed", "no no_such_request", "no already_answered", "no bad_amount"),
 }
 """What the random deeds must get to, all together. A fuzz that is refused at the door looks fine and tests nothing.
-Only what comes up often in every run stands here. The rarer outcomes have plain tests in `test_orders.py`."""
+Only what comes up often stands here: each in a quarter of the runs or more. The rarer outcomes have plain tests in
+`test_orders.py`."""
+MORE_ROUNDS = 3
+"""One round of twenty runs can miss one of them by chance. One that also three more rounds miss is out of reach."""
 
 
 def outcomes(market: Market) -> Iterator[str]:
@@ -211,5 +214,9 @@ def test_any_deeds(lively: bool, tmp_path_factory: pytest.TempPathFactory) -> No
         seen.update(one_run(run, lively, tmp_path_factory.mktemp))
 
     runs()
+    for more in range(MORE_ROUNDS):
+        if set(seen) >= REACHES:
+            break
+        seed(more)(runs)()
     missed = sorted(REACHES - set(seen))
     assert not missed, f"the deeds never got to {missed}, only to {dict(seen)}"

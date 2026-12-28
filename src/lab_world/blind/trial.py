@@ -6,7 +6,7 @@ opens the truth. Everything is worked out before the first request, so no reply 
 
 import secrets
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from copy import copy
 from dataclasses import asdict, dataclass
 from functools import lru_cache
@@ -22,7 +22,6 @@ from lab_world.blind.cases import (
     RANGES,
     Draw,
     bank,
-    canonical,
     digest,
     drawn,
     effect_pct,
@@ -32,12 +31,13 @@ from lab_world.blind.cases import (
     states,
 )
 from lab_world.blind.mask import MASKS, Release, of_closes, of_history
+from lab_world.blind.score import score
 from lab_world.branches import GATE, SIZE_USD
 from lab_world.session import Market
 from lab_world.study import histories
 from lab_world.views import history
 
-FORMAT = "bitcoin-lab-world/blind/1"
+FORMAT = "bitcoin-lab-world/blind/2"
 NOTE_CHARS = 1500
 KEY_BYTES = 32
 
@@ -103,15 +103,20 @@ def released(spec: Spec) -> Mapping[tuple[int, str], Release]:
     }
 
 
-def fitting(spec: Spec, release: Release, draw: Draw) -> dict[str, Any]:
-    """The branches that fit a release, and the range of effects that they allow."""
+def fitting(spec: Spec, release: Release, draw: Draw, days: Collection[int] | None = None) -> dict[str, Any]:
+    """The branches that fit a release, and the range of effects that they allow. With `days`, from those days alone."""
+    kept = range(1, spec.days + 1) if days is None else sorted(days)
+
+    def fits(seen: Release) -> bool:
+        return all(seen[day - 1] == release[day - 1] for day in kept)
+
     if spec.mode == "bank":
         draws = bank(spec.bank_name, spec.tier, spec.bank_size, spec.days)
-        hits = [(draws[i], case) for (i, case), seen in released(spec).items() if seen == release]
+        hits = [(draws[i], case) for (i, case), seen in released(spec).items() if fits(seen)]
         kind = "exact for the published bank"
     else:
         mask = MASKS[spec.mask]
-        hits = [(draw, case) for case, closes in solved(draw).items() if of_closes(mask, states(closes)) == release]
+        hits = [(draw, case) for case, closes in solved(draw).items() if fits(of_closes(mask, states(closes)))]
         kind = "lower bound: only the same sealed draw was tried"
     effects = [effect_pct(solved(one)[case], solved(one)["A"]) for one, case in hits]
     return {
@@ -169,6 +174,24 @@ def truth_of(spec: Spec, key: bytes, nonce: str, in_world: bool = True) -> tuple
     return truth, release
 
 
+def page_digest(release: Release, first: int, last: int) -> str:
+    """The digest of a row of days, as they were handed over."""
+    return digest(release[first - 1 : last])
+
+
+def evidence_of(spec: Spec, release: Release, draw: Draw, log: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The days that arrived, by the log, and what they allow."""
+    rows = [row["handed"] for row in log if "handed" in row]
+    days = sorted({day for first, last in rows for day in range(first, last + 1)})
+    return {"days": days, "fitting": fitting(spec, release, draw, days)}
+
+
+def receipt_of(commitment: str, log: Sequence[Mapping[str, Any]]) -> str:
+    """One digest over the sealed case, every page that arrived, and the answer. It exists before the truth is opened,
+    so whoever has it can show later that none of these changed."""
+    return digest({"commitment": commitment, "log": log})
+
+
 class Trial:
     """The runner's side of one test.
 
@@ -183,13 +206,14 @@ class Trial:
         self.briefing = {**spec.public(), "commitment": self.commitment}
         self.log: list[dict[str, Any]] = []
         self.answer: dict[str, Any] | None = None
+        self.receipt: str | None = None
 
     def again(self) -> "Trial":
         """The same case for another researcher, with an empty log. For calibration, where the case is no secret."""
         if self.spec.purpose != "calibration":
             raise Refused("a scored case is used once")
         other = copy(self)
-        other.log, other.answer = [], None
+        other.log, other.answer, other.receipt = [], None, None
         return other
 
     def request(self, day: Any) -> dict[str, Any]:
@@ -197,7 +221,13 @@ class Trial:
         return self.days(day, day)[0]
 
     def days(self, first: Any, last: Any) -> list[dict[str, Any]]:
-        """The observations of a row of days, the first and the last one included."""
+        """The observations of a row of days, the first and the last one included, handed over at once."""
+        pages = self.look_up(first, last)
+        self.handed(first, last)
+        return pages
+
+    def look_up(self, first: Any, last: Any) -> list[dict[str, Any]]:
+        """The same for a runner with a line that can fail. It says `handed` once the pages have arrived."""
         if self.answer is not None:
             raise Refused("the answer is in, so the desk is closed")
         if any(
@@ -209,13 +239,18 @@ class Trial:
         self.log.append({"request": [first, last]})
         return [dict(row) for row in self.__release[first - 1 : last]]
 
+    def handed(self, first: int, last: int) -> None:
+        """Note that these days reached the researcher. Only such days count as evidence that it had."""
+        self.log.append({"handed": [first, last], "sha256": page_digest(self.__release, first, last)})
+
     def submit(self, answer: Any) -> dict[str, Any]:
-        """Freeze one answer. It cannot be changed after this."""
+        """Freeze one answer. It cannot be changed after this. The researcher gets a receipt."""
         if self.answer is not None:
             raise Refused("an answer is already in, and it is frozen")
         self.answer = checked(answer)
         self.log.append({"submit": self.answer})
-        return {"frozen": digest(self.answer)}
+        self.receipt = receipt_of(self.commitment, self.log)
+        return {"receipt": self.receipt}
 
     def open(self) -> dict[str, Any]:
         """The truth, once an answer is in."""
@@ -223,6 +258,13 @@ class Trial:
             raise Refused("the truth stays sealed until an answer is in")
         truth: dict[str, Any] = self.__truth
         return truth
+
+    def score(self) -> dict[str, Any]:
+        """The score of the frozen answer, against the days that arrived and against all days."""
+        truth = self.open()
+        assert self.answer is not None  # noqa: S101  (`open` refuses without one)
+        evidence = evidence_of(self.spec, self.__release, Draw.from_dict(truth["draw"]), self.log)
+        return score(self.answer, truth, evidence)
 
 
 def checked(answer: Any) -> dict[str, Any]:
@@ -248,16 +290,3 @@ def _range(value: Any) -> bool:
     if any(isinstance(x, bool) or not isinstance(x, int | float) or not -100 <= x <= 100 for x in value):
         return False
     return bool(value[0] <= value[1])
-
-
-def holds(commitment: str, truth: Mapping[str, Any]) -> bool:
-    """Whether an opened truth is the one that was committed to. Anyone can check this."""
-    return digest(truth) == commitment
-
-
-def honest(truth: Mapping[str, Any]) -> bool:
-    """Whether the runner followed its own rules: the case follows from the key, and the rest from the case."""
-    names = Spec.__dataclass_fields__
-    spec = Spec(**{name: truth["spec"][name] for name in names})
-    again, _ = truth_of(spec, bytes.fromhex(truth["key"]), truth["nonce"], truth["in_world"])
-    return canonical(again) == canonical(truth)

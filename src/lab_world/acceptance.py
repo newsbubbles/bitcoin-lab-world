@@ -336,5 +336,8 @@ The branches as one closed list, and the last question for each body: which of t
 far? The moments are those of day {GATE}. The sets are exact for this list of {len(BRANCHES)} runs and for nothing else. The JSON file has the
 table for every branch, and the observation that ruled out each one.
 
+These are normalized observations, without the engine's own event numbers. A raw seat of this world shows those as well, and they
+can tell a little more: see [the world's page](world.md).
+
 {sets}
 """

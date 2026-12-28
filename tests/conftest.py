@@ -16,7 +16,13 @@ from lab_world.branches import branch
 from lab_world.session import Market
 
 DEPTH = int(os.environ.get("FUZZ", "1"))
-settings.register_profile("fuzz", max_examples=40 * DEPTH, deadline=None, suppress_health_check=list(HealthCheck))
+settings.register_profile(
+    "fuzz",
+    max_examples=40 * DEPTH,
+    deadline=None,
+    derandomize=False,  # said here, because on a build server the library would draw the same cases every time
+    suppress_health_check=list(HealthCheck),
+)
 settings.load_profile("fuzz")
 
 Runs = Callable[[str], Market]

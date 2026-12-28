@@ -38,9 +38,19 @@ The **mode** says how the case was drawn.
 
 1. The runner draws the case from a new 256-bit key, runs the whole of it in the paper market, and works out every answer.
 2. It publishes the **commitment**: a SHA-256 of the sealed truth with a random value. From now on the case cannot be changed.
-3. The researcher asks for days. Each request is logged.
-4. The researcher hands in one answer, and it is frozen.
-5. The truth is opened. `lab-world check` tests it against the commitment, draws the case again from the key and works out again which branches fit. Anyone can do this.
+3. The researcher asks for days. The log has each request, and each page that really arrived, with its digest. A page has arrived when the world took it into the reader's notebook.
+4. The researcher hands in one answer, and it is frozen. The answer comes back with a **receipt**: a SHA-256 of the commitment and the whole log, with the answer in it. The runner writes the receipt down before it opens anything.
+5. The truth is opened. Anyone can check the report.
+
+## Check a report
+
+```
+uv run lab-world check ../tests/one/report.json --commitment <the kept one> --receipt <the kept one>
+```
+
+The command draws the case again from its key, runs it, and works out which branches fit. Then it compares every part of the report: the truth, the briefing, the order and pages of the log, the answer, the receipt and the score. It believes nothing that the report says about itself. A change to any one part fails.
+
+**What a report cannot show by itself is when it was written.** A runner could write a whole new report that agrees with itself. This is why the two hashes matter: somebody else has to hold the commitment from before the test, and the receipt from before the opening. The reader's own seat gets the receipt with the answer, so the reader is one such person. Without `--commitment` and `--receipt` the command says that these two were not compared.
 
 ## Hold a test
 
@@ -50,7 +60,7 @@ The researcher sits in the reading room, a second Embody world with one desk and
 uv run lab-world test --mask totals --folder ../tests/one
 ```
 
-This prints the commitment and an invite link, and then waits. The link opens once and is good for a day. When the answer is in, the command writes `report.json` to the folder and stops.
+This prints the commitment and an invite link, and then waits. The link opens once and is good for a day. When the answer is in, the command prints the receipt and writes it to `receipt.json`. After that it opens the truth, writes `report.json` and stops.
 
 For a scored test, name a new list that nobody has used:
 
@@ -60,7 +70,7 @@ uv run lab-world test --mask totals --folder ../tests/two --purpose scored --ban
 
 - Keep the process running. The truth is only in its memory, so stopping it loses the test. If it is killed by force, the room's server can stay behind. The next test on that port then refuses to start.
 - The room listens on this machine only, on port 8973 unless `--port` says another.
-- Read `commitment.json` out to somebody before the test starts, or publish it. A commitment that nobody saw proves nothing.
+- Read `commitment.json` out to somebody before the test starts, or publish it. A commitment that nobody saw proves nothing. Do the same with `receipt.json` before you pass on the report.
 
 ## Send in a mind
 
@@ -88,13 +98,23 @@ The first two rules are **not enforced by this software**. Before anyone calls a
 
 There is no total, because the faults are different and a sum would hide them.
 
+An answer is held against two sets of evidence. A reader who asked for three days is judged fairly by the first, and the second shows what it could have known.
+
+| Evidence | Meaning |
+|---|---|
+| `read` | The days that really arrived. With no page at all, every branch still fits |
+| `offered` | All the days of the test |
+
+`days` lists both, and `complete` says whether they are the same. Only a test that is `complete` says anything about how well a mind reads the evidence. A mind that stops early shows something else: when it chose to stop.
+
 | Field | Meaning |
 |---|---|
 | Unknown | It made no claim |
 | Misses the truth | Its list does not have the branch that really happened |
-| Too certain | It ruled out a branch that the evidence does not rule out |
-| Too wide | It kept a branch that the evidence rules out. Only known with a published list |
-| Right set | Exactly the branches that fit. Only known with a published list |
+| Too certain, for `read` and for `offered` | It ruled out a branch that this evidence does not rule out |
+| Too wide, for each | It kept a branch that the evidence rules out. Only known with a published list |
+| Same set, for each | Exactly the branches that fit. Only known with a published list |
+| Separable, for each | Whether the evidence leaves one branch only. In `open` mode one known branch is no proof of that, because another opening book could fit too. The field is then empty |
 | Effect covered, width, sign | The same for a stated range of the price effect |
 
 [The calibration page](calibration.md) shows these numbers for scripted researchers. One of them, `price-jump`, looks at the size of the price move alone. It misses the truth in about half of its tests. A mind has to do better than that before its score says anything.
@@ -106,6 +126,8 @@ There is no total, because the faults are different and a sum would hide them.
 - The words of a refusal depend on the call and never on the case.
 - All answers are worked out before the desk opens. A slow reply says nothing about the case.
 - The reader cannot answer for the desk, and cannot hand in twice.
+- Random sequences of requests, late answers and refusals: the days in the score are the days in the notebook.
+- Random changes to every part of a finished report: the check finds each one.
 
 ## Limits
 

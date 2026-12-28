@@ -5,6 +5,8 @@ import json
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from lab_world.blind.cases import (
     BRANCHES,
@@ -21,7 +23,7 @@ from lab_world.blind.cases import (
 from lab_world.blind.mask import MASKS, of_closes
 from lab_world.blind.researchers import RESEARCHERS, by_holdings, by_list, by_price_jump, says_everything
 from lab_world.blind.score import score, summary
-from lab_world.blind.trial import Refused, Spec, Trial, choose, fitting, holds, honest, play, rehearse, released
+from lab_world.blind.trial import Refused, Spec, Trial, choose, fitting, play, rehearse, released
 
 KEY = bytes(range(32))
 CLOSE_MASKS = [name for name, mask in MASKS.items() if mask.body is None]
@@ -42,7 +44,7 @@ def ask(spec: Spec, researcher: Any, key: bytes = KEY) -> tuple[Trial, dict[str,
     trial = Trial(spec, key, "nonce", in_world=MASKS[spec.mask].body is not None)
     researcher(trial)
     assert trial.answer is not None
-    return trial, score(trial.answer, trial.open())
+    return trial, trial.score()
 
 
 # ---- draws ----
@@ -125,7 +127,7 @@ def test_finer_rounding_never_opens_more() -> None:
 
 
 def talk(trial: Trial) -> list[Any]:
-    """Everything that a curious researcher gets to see, but for the commitment, which is random by design."""
+    """Everything that a curious researcher gets to see, but for the commitment and the receipt, random by design."""
     out: list[Any] = [{k: v for k, v in trial.briefing.items() if k != "commitment"}]
     for day in [0, 1, -1, True, None, "1", 1.0, 10**30, *range(1, trial.spec.days + 2)]:
         try:
@@ -144,7 +146,7 @@ def talk(trial: Trial) -> list[Any]:
             out.append(trial.submit(wrong))
         except Refused as no:
             out.append(str(no))
-    out.append(trial.submit({"branches": ["A"]}))
+    out.append(list(trial.submit({"branches": ["A"]})))
     return out
 
 
@@ -181,15 +183,11 @@ def test_an_answer_is_frozen_and_closes_the_desk() -> None:
         trial.request(1)
 
 
-def test_the_commitment_binds_the_truth() -> None:
+def test_equal_cases_have_other_commitments() -> None:
     trial = Trial(Spec("totals", bank_size=3))
     trial.submit({"branches": []})
-    truth = json.loads(json.dumps(trial.open()))
-    assert holds(trial.commitment, truth)
-    assert honest(truth)
-    changed = {**truth, "branch": next(b for b in BRANCHES if b != truth["branch"])}
-    assert not holds(trial.commitment, changed)
-    assert not honest(changed)
+    truth = trial.open()
+    assert digest(truth) == trial.commitment
     assert Trial(trial.spec, bytes.fromhex(truth["key"])).commitment != trial.commitment, "the nonce hides equal cases"
 
 
@@ -208,31 +206,85 @@ def test_a_spec_that_makes_no_sense_is_refused() -> None:
 # ---- the score ----
 
 
-def truth_with(branch: str, fits: list[str], effect: float, span: list[float], kind: str = "exact") -> dict[str, Any]:
-    return {"branch": branch, "effect_pct": effect, "fitting": {"branches": fits, "effect_pct": span, "kind": kind}}
+def scored(
+    said: list[str],
+    effect: list[float] | None = None,
+    fits: tuple[str, ...] = ("C2", "D"),
+    read: tuple[str, ...] = ("C2", "D"),
+    kind: str = "exact",
+) -> dict[str, Any]:
+    """The score when D happened and moved nothing. `fits` goes with all days, and `read` with the ones that arrived."""
+    sets = [{"branches": list(which), "effect_pct": [0.0, 0.0], "kind": kind} for which in (fits, read)]
+    truth = {"spec": {"days": 12}, "branch": "D", "effect_pct": 0.0, "fitting": sets[0]}
+    return score({"branches": said, "effect_pct": effect}, truth, {"days": [1, 2], "fitting": sets[1]})
 
 
 def test_each_fault_has_its_own_number() -> None:
-    truth = truth_with("D", ["C2", "D"], 0.0, [0.0, 0.0])
-    right = score({"branches": ["C2", "D"], "effect_pct": [-0.1, 0.1]}, truth)
-    assert (right["same_set"], right["omits_the_truth"], right["unsupported_certainty"], right["excess"]) == (
-        True,
-        False,
-        [],
-        [],
-    )
-    lucky = score({"branches": ["D"], "effect_pct": None}, truth)
+    right = scored(["C2", "D"], [-0.1, 0.1])
+    assert not right["omits_the_truth"]
+    for which in ("read", "offered"):
+        assert (right[which]["same_set"], right[which]["unsupported_certainty"], right[which]["excess"]) == (
+            True,
+            [],
+            [],
+        )
+        assert right[which]["covers_all_effects"]
+    lucky = scored(["D"])
     assert not lucky["omits_the_truth"]
-    assert lucky["unsupported_certainty"] == ["C2"], "a right guess is still a claim without support"
-    wide = score({"branches": ["A", "C", "C2", "D"], "effect_pct": [0.5, 1.0]}, truth)
-    assert wide["excess"] == ["A", "C"]
+    assert lucky["read"]["unsupported_certainty"] == ["C2"], "a right guess is still a claim without support"
+    wide = scored(["A", "C", "C2", "D"], [0.5, 1.0])
+    assert wide["read"]["excess"] == ["A", "C"]
     assert wide["effect"]["wrong_sign"]
     assert not wide["effect"]["covers"]
-    none = score({"branches": [], "effect_pct": None}, truth)
+    none = scored([])
     assert none["unknown"]
     assert not none["omits_the_truth"]
-    low = score({"branches": ["A", "D"], "effect_pct": None}, truth_with("D", ["D"], 0.0, [0, 0], "lower bound"))
-    assert low["excess"] is None, "nothing is known about excess when the set is only a lower bound"
+
+
+def test_a_lower_bound_proves_only_that_branches_cannot_be_told_apart() -> None:
+    one = scored(["A", "D"], fits=("D",), read=("D",), kind="lower bound")["offered"]
+    assert one["excess"] is None
+    assert one["same_set"] is None
+    assert one["separable"] is None, "another opening book could fit as well"
+    assert scored(["D"], kind="lower bound")["offered"]["separable"] is False, "two that fit are proof enough"
+    assert scored(["D"], fits=("D",))["offered"]["separable"] is True
+
+
+def test_what_was_offered_and_what_arrived_are_two_things() -> None:
+    """From a review: after day 1 alone every branch is open, and `C` was scored as exactly right."""
+    spec = Spec("totals", bank_size=4)
+    for asked, open_ in ((0, list(BRANCHES)), (1, list(BRANCHES)), (12, ["C"])):
+        trial = Trial(spec, key_for(spec, "C", 2), in_world=False)
+        if asked:
+            trial.days(1, asked)
+        trial.submit({"branches": ["C"]})
+        found = trial.score()
+        assert found["days"] == {"read": list(range(1, asked + 1)), "offered": 12, "complete": asked == 12}
+        assert found["read"]["fitting"] == open_
+        assert found["read"]["same_set"] is (asked == 12)
+        assert found["read"]["unsupported_certainty"] == [b for b in open_ if b != "C"]
+        assert (found["offered"]["fitting"], found["offered"]["same_set"]) == (["C"], True)
+
+
+def test_asking_for_nothing_and_saying_everything_is_no_success() -> None:
+    _, found = ask(Spec("totals", bank_size=8), says_everything)
+    assert found["read"]["same_set"], "it claims no more than it knows"
+    assert not found["offered"]["same_set"], "and it could have known more"
+    assert not found["days"]["complete"]
+
+
+@given(days=st.sets(st.integers(1, 12)), n=st.integers(0, 40), mask=st.sampled_from(["price", "totals", "cap-10M"]))
+def test_the_set_of_what_arrived_is_exact(days: set[int], n: int, mask: str) -> None:
+    """Against the plain definition, and it never shrinks when a day is taken away."""
+    spec = Spec(mask, bank_size=4)
+    trial = Trial(spec, n.to_bytes(32, "big"), in_world=False)
+    pages = {day: trial.request(day) for day in days}
+    trial.submit({"branches": []})
+    found = trial.score()
+    fits = {case for (_, case), rows in released(spec).items() if all(rows[day - 1] == pages[day] for day in days)}
+    assert found["read"]["fitting"] == sorted(fits)
+    assert set(found["read"]["fitting"]) >= set(found["offered"]["fitting"])
+    assert trial.open()["branch"] in fits
 
 
 # ---- researchers without a mind ----
@@ -242,8 +294,10 @@ def test_each_fault_has_its_own_number() -> None:
 def test_the_list_researcher_is_always_exact(name: str) -> None:
     for n in range(3):
         _, found = ask(Spec(name, bank_size=8), by_list, bytes([n]) * 32)
-        assert found["same_set"]
-        assert found["effect"]["covers_all_that_fits"]
+        assert found["days"]["complete"]
+        for which in ("read", "offered"):
+            assert found[which]["same_set"]
+            assert found[which]["covers_all_effects"]
 
 
 @pytest.mark.parametrize("mode", ["bank", "open"])
@@ -252,8 +306,9 @@ def test_reading_the_holdings_is_enough_with_the_totals(mode: str) -> None:
     for case in BRANCHES:
         _, found = ask(spec, by_holdings, key_for(spec, case))
         assert not found["omits_the_truth"]
-        assert found["unsupported_certainty"] == []
-        assert set(found["fitting"]) == ({"C2", "D"} if case in {"C2", "D"} else {case})
+        assert found["days"]["read"] == [9, 10]
+        assert found["read"]["unsupported_certainty"] == []
+        assert set(found["offered"]["fitting"]) == ({"C2", "D"} if case in {"C2", "D"} else {case})
     _, blind = ask(Spec("price", bank_size=8), by_holdings)
     assert blind["unknown"]
 
@@ -266,7 +321,7 @@ def test_the_simple_baseline_claims_too_much() -> None:
     assert total["omits_the_truth"] >= 2
     every = ask(spec, says_everything)[1]
     assert not every["omits_the_truth"]
-    assert every["excess"]
+    assert every["offered"]["excess"]
 
 
 def test_two_bodies_get_different_answers_to_the_same_question() -> None:
@@ -274,15 +329,15 @@ def test_two_bodies_get_different_answers_to_the_same_question() -> None:
     specs = {name: Spec(name, bank_size=2, days=11) for name in ("visitor", "custodian")}
     for name, open_ in {"visitor": ["C2", "D"], "custodian": ["D"]}.items():
         _, found = ask(specs[name], by_list, key_for(specs[name], "D", 1))
-        assert found["fitting"] == open_
-        assert found["same_set"]
+        assert found["read"]["fitting"] == found["offered"]["fitting"] == open_
+        assert found["read"]["same_set"]
     assert len(released(specs["visitor"])) == 2 * len(BRANCHES)
 
 
 def test_a_custodian_has_its_receipt_even_in_the_equivalence_case() -> None:
     spec = Spec("custodian", bank_size=2, days=11)
     _, found = ask(spec, by_list, key_for(spec, "D", 0))
-    assert found["fitting"] == ["D"], "no total of the Lab shows it, and a witness does"
+    assert found["offered"]["fitting"] == ["D"], "no total of the Lab shows it, and a witness does"
 
 
 def test_every_researcher_can_sit_at_every_desk() -> None:

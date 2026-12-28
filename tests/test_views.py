@@ -18,6 +18,7 @@ from embody.world import Rejected
 
 from lab_world.branches import branch
 from lab_world.session import WORLD, Market
+from lab_world.views import history
 
 BUILD = runpy.run_path(str(WORLD / "build.py"))
 BODIES, ROOMS = list(BUILD["CAST"]), [*BUILD["PLACES"], "Back Room"]
@@ -189,6 +190,16 @@ def test_a_stranger_learns_nothing_at_the_transfer_desk(market: Market) -> None:
         none = market.deed("Visitor", verb, "Transfer Desk", {"request": "request-2"})
         assert real == none
         assert not real["ok"]
+
+
+def test_looking_again_and_again_changes_nothing(market: Market) -> None:
+    """Each look once made a new pass with four random digits in its name, and now and then two were the same."""
+    market.run(1)
+    first = history(market, "Visitor")
+    passes = len(market.engine.store.query("principal"))
+    for _ in range(1000):
+        assert history(market, "Visitor") == first
+    assert len(market.engine.store.query("principal")) == passes
 
 
 def test_the_handbook_page_is_there_and_true(tmp_path: Path) -> None:

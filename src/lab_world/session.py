@@ -57,6 +57,7 @@ class Market:
             raise MarketStuck("the clearing house's invite does not work")
         self.oracle = oracle
         self.oracle.offer([OFFER])
+        self._eyes: dict[str, Any] = {}
 
     # ---- setting up ----
 
@@ -128,6 +129,16 @@ class Market:
         return {**done, "ok": True}
 
     # ---- reading, with the host's eyes ----
+
+    def eyes(self, body: str) -> Any:
+        """A session that sees through one body, for reading only. There is one for each body.
+
+        It has a fixed name. The engine's own names end in four random digits, and many of them in one world collide."""
+        if body not in self._eyes:
+            eid = self.ids[body]
+            token = self.gm.invite("observer", label="views", principal=f"views-{eid}", limits={"as": eid})["token"]
+            self._eyes[body] = self.engine.session_for_token(token)
+        return self._eyes[body]
 
     def state(self, name: str) -> dict[str, Any]:
         state: dict[str, Any] = self.gm.inspect(self.ids[name])["state"]

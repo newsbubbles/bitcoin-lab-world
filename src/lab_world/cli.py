@@ -16,7 +16,8 @@ from lab_world import acceptance
 from lab_world.audit import problems
 from lab_world.blind import calibration
 from lab_world.blind.mask import MASKS
-from lab_world.blind.trial import Spec, Trial, holds, honest
+from lab_world.blind.trial import Spec, Trial
+from lab_world.blind.verify import checks
 from lab_world.branches import BRANCHES, DAYS, branch
 from lab_world.reading_room import report, served
 from lab_world.session import Market, ReplayMismatch, replay
@@ -112,6 +113,9 @@ def _test(args: argparse.Namespace) -> int:
         sys.stdout.flush()
         while trial.answer is None:
             runner.serve(timeout=20)
+    # This goes out before the truth is opened, and the reader already has the same receipt.
+    _write(args.folder / "receipt.json", _json({"commitment": trial.commitment, "receipt": trial.receipt}))
+    print(f"receipt     {trial.receipt}")
     done = report(trial)
     _write(args.folder / "report.json", _json(done))
     print(_json(done["score"]), end="")
@@ -119,11 +123,14 @@ def _test(args: argparse.Namespace) -> int:
 
 
 def _check(args: argparse.Namespace) -> int:
-    done = json.loads(args.report.read_text(encoding="utf-8"))
-    bound, fair = holds(done["commitment"], done["truth"]), honest(done["truth"])
-    print(f"the opened truth is the one that was committed to: {'yes' if bound else 'NO'}")
-    print(f"the case and its scoring follow from the key:      {'yes' if fair else 'NO'}")
-    return int(not (bound and fair))
+    done = checks(json.loads(args.report.read_text(encoding="utf-8")), args.commitment, args.receipt)
+    for name, good in done.items():
+        print(f"{'yes' if good else 'NO ':3}  {name}")
+    if args.commitment is None or args.receipt is None:
+        print("The report agrees with itself." if all(done.values()) else "Do not trust this report.")
+        print("It cannot show that it was not rewritten as a whole. For that, give the commitment and the receipt that")
+        print("somebody kept from before the truth was opened, with --commitment and --receipt.")
+    return int(not all(done.values()))
 
 
 def parser() -> argparse.ArgumentParser:
@@ -170,8 +177,10 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--bank", default="calibration", help="name of the published list. A scored test needs a new one")
     one.add_argument("--port", type=int, default=8973)
 
-    one = command("check", _check, "check a finished test's truth against its commitment, as anyone can")
+    one = command("check", _check, "work out a finished test again and compare all of it, as anyone can")
     one.add_argument("report", type=Path)
+    one.add_argument("--commitment", help="the commitment that was published before the test")
+    one.add_argument("--receipt", help="the receipt that the reader got for its answer")
     return top
 
 

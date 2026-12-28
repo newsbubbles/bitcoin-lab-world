@@ -35,6 +35,25 @@ def test_who_can_tell_a_purchase_from_a_gift(bank: Mapping[str, Mapping[str, His
     assert pair("Custodian").ruled[0].provenance == "own plan"
 
 
+def test_a_raw_seat_shows_more_than_the_sets_allow(tmp_path: Path) -> None:
+    """A known limit of the engine. The sets are about normalized observations, and a raw seat here is no blind test.
+
+    The engine numbers all events of a world in one row. The visitor sees the same in both cases, and the numbers on it
+    differ. If this test fails, the engine may have changed: then the limit in `docs/world.md` can perhaps go."""
+    raw, seen = [], []
+    for case in ("C2", "D"):
+        market = Market(tmp_path / case).configure(branch(case)).run(GATE + 1)
+        seen.append(history(market, "Visitor"))
+        token = market.gm.invite("player", entity=market.ids["Visitor"], label="visitor")["token"]
+        seat = market.engine.session_for_token(token)
+        assert seat is not None
+        seat.join()
+        raw.append([row["seq"] for row in seat.history(limit=1000)])
+    assert seen[0] == seen[1]
+    assert len(raw[0]) == len(raw[1])
+    assert raw[0] != raw[1]
+
+
 def test_the_price_tells_a_visitor_only_after_the_close(bank: Mapping[str, Mapping[str, History]]) -> None:
     found = identified("Visitor", bank["Visitor"]["C"], bank["Visitor"])
     assert found.at(GATE_DAY) == {"B", "C", "C2", "D", "E", "E0"}, "the notice on day 3 rules out A and no more"

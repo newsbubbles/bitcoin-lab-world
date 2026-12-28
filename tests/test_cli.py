@@ -113,12 +113,18 @@ def test_a_blind_test_from_the_terminal(tmp_path: Path) -> None:
             assert not (folder / "report.json").exists()
             answer = {"branches": ["C2", "D"], "note": "a guess"}
             assert reader.op("act", verb="submit", target="Desk", params=answer)["ok"]
+            heard = reader.op("wait", timeout=10, kinds=["oracle_answer"])["events"][-1]["payload"]["text"]
             assert runner.wait(timeout=60) == 0
         finally:
             runner.kill()
     done = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     assert done["answer"]["branches"] == ["C2", "D"]
-    assert main(["check", str(folder / "report.json")]) == 0
+    kept = json.loads((folder / "receipt.json").read_text(encoding="utf-8"))
+    assert heard.endswith(kept["receipt"])
+    check = ["check", str(folder / "report.json")]
+    assert main(check) == 0
+    assert main([*check, "--commitment", briefing["commitment"], "--receipt", kept["receipt"]]) == 0
+    assert main([*check, "--receipt", "0" * 64]) == 1
     done["truth"]["branch"] = "A" if done["truth"]["branch"] != "A" else "C"
     (folder / "report.json").write_text(json.dumps(done), encoding="utf-8")
     assert main(["check", str(folder / "report.json")]) == 1

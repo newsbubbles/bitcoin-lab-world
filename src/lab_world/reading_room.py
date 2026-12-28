@@ -24,7 +24,6 @@ from typing import Any, Protocol
 from embody.testing import built
 from embody.world import Rejected
 
-from lab_world.blind.score import score
 from lab_world.blind.trial import NOTE_CHARS, Refused, Trial
 
 WORLD = Path(__file__).resolve().parents[2] / "worlds" / "reading-room"
@@ -78,6 +77,8 @@ class Runner:
                 self.line.answer(call["request"], text, data=data, ok=ok)
             except Rejected:
                 continue  # it lapsed while we worked: the reader was told so, and may ask again
+            if data:
+                self.trial.handed(data[0]["day"], data[-1]["day"])  # the world took it into the reader's notebook
         return len(calls)
 
     def reply(self, verb: str, args: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]] | None, bool]:
@@ -85,11 +86,11 @@ class Runner:
         try:
             if verb == "request":
                 first, last = _day(args.get("first")), _day(args.get("last", args.get("first")))
-                days = self.trial.days(first, last)
+                days = self.trial.look_up(first, last)
                 return f"days {first} to {last}, also in your notebook (you.state.notebook)", days, True
             if verb == "submit":
-                self.trial.submit(dict(args))
-                return "your answer is in, and the desk is closed", None, True
+                receipt = self.trial.submit(dict(args))["receipt"]
+                return f"your answer is in, and the desk is closed. Your receipt: {receipt}", None, True
         except Refused as no:
             return str(no), None, False
         return BROKEN, None, False
@@ -270,6 +271,7 @@ def report(trial: Trial) -> dict[str, Any]:
         "commitment": trial.commitment,
         "log": trial.log,
         "answer": trial.answer,
+        "receipt": trial.receipt,
         "truth": truth,
-        "score": score(trial.answer, truth),
+        "score": trial.score(),
     }

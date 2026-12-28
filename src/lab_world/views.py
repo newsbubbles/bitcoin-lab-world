@@ -6,6 +6,9 @@ every case of a closed list whose history for that body is, up to that time, the
 
 The set is exact for that list of cases, at their hidden draws, and says nothing about cases that are not in it. When no
 case fits, the answer is "unknown": the list does not hold what happened.
+
+These are normalized observations. The engine's event numbers and ids are left out, and the plan that a body starts with
+is put in. A raw seat of the paper market also shows the event numbers, and those tell a little more.
 """
 
 import json
@@ -78,11 +81,7 @@ History = tuple[Observation, ...]
 
 def history(market: Market, body: str) -> History:
     """Everything that reached a body so far, oldest first."""
-    token = market.gm.invite("observer", label="views", limits={"as": market.ids[body]})["token"]
-    eyes = market.engine.session_for_token(token)
-    if eyes is None:
-        raise LookupError(f"no view through {body}")
-    rows = sorted(eyes.history(limit=100_000), key=lambda row: int(row["seq"]))
+    rows = sorted(market.eyes(body).history(limit=100_000), key=lambda row: int(row["seq"]))
     # What a body wants from the start is in its own head. It is the one thing that no event carries.
     before = market.changes.get(body, {})
     plan = {"plan": before.get("plan", {}), "config": before.get("config", {})}
