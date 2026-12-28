@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+dist/
+build/
+*.egg-info/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+.embody.json
+mirror/
+runs/
+
+# Owner documents and private research history. Never published.
+notes/private/

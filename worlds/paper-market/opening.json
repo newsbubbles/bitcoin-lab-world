@@ -1,0 +1,43 @@
+{
+ "format": "bitcoin-lab/snapshot/1",
+ "profile": "legacy-0.4.0",
+ "mechanism": {
+  "reference_depth_usd_m": 550.0,
+  "reference_exchange_btc": 3500000.0,
+  "liquidity_pct": 100.0,
+  "refill_pct": 65.0,
+  "fragility": 3.0,
+  "otc_leak_pct": 0.0,
+  "miner_sell_pct": 70.0,
+  "leverage": 8.0,
+  "hedge_pct": 20.0,
+  "feedback": 2.0,
+  "noise": 0.55
+ },
+ "state": {
+  "day": 0,
+  "price_usd": 45000.0,
+  "realized_cap_usd": 996406141500.0,
+  "supply_btc": 20129417.0,
+  "holdings_btc": {
+   "sticky": 13000000.0,
+   "active": 3800000.0,
+   "inst": 2400000.0,
+   "miner": 200000.0,
+   "dealer": 729417.0
+  },
+  "cost_basis_usd": {
+   "sticky": 49500.0,
+   "active": 49500.0,
+   "inst": 49500.0,
+   "miner": 49500.0,
+   "dealer": 49500.0
+  },
+  "exchange_btc": 3500000.0,
+  "depth_usd_m": 550.0,
+  "open_interest_usd_m": 20000.0,
+  "vulnerable_long_share": 0.5,
+  "last_return": 0.0
+ },
+ "rng_word": 42
+}

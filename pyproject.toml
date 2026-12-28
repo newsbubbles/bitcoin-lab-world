@@ -1,0 +1,64 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bitcoin-lab-world"
+version = "0.1.0a1"
+description = "A small economic world in Embody that uses the Bitcoin Systems Lab as its market. A paper simulation: no market connection, no real orders."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Nathaniel Gibson" }]
+dependencies = ["bitcoin-lab", "embody-engine"]
+
+[project.scripts]
+lab-world = "lab_world.cli:main"
+
+[tool.uv.sources]
+bitcoin-lab = { git = "https://github.com/newsbubbles/bitcoin-lab", rev = "7c3238c" }
+embody-engine = { git = "https://github.com/newsbubbles/embody", rev = "b7cc9a7" }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "hypothesis>=6.120",
+    "mypy>=1.14",
+    "ruff>=0.9",
+    "pytest-xdist>=3.9.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lab_world"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.mypy]
+strict = true
+packages = ["lab_world"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = "embody.*"
+ignore_missing_imports = true
+follow_untyped_imports = true
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+extend-exclude = ["worlds/*/scripts"]
+
+[tool.ruff.format]
+exclude = ["worlds/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PL", "T20", "DTZ", "S", "N", "C4", "PTH"]
+ignore = ["PLR2004", "PLR0913", "N818", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S311", "PLR", "PLC"]
+"worlds/**" = ["PLR", "PLC", "E501", "RUF012"]
+"src/lab_world/cli.py" = ["T20"]
