@@ -1,0 +1,242 @@
+"""One blind test, from the draw to the opened truth.
+
+Order: the runner draws and runs the case, publishes the commitment, answers requests, freezes one answer, and only then
+opens the truth. Everything is worked out before the first request, so no reply takes longer for one case than another.
+"""
+
+import secrets
+import tempfile
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from bitcoin_lab.receipts import digest as state_digest
+
+from lab_world.blind.cases import (
+    BRANCHES,
+    RANGES,
+    Draw,
+    bank,
+    canonical,
+    digest,
+    drawn,
+    effect_pct,
+    in_the_world,
+    keyed_stream,
+    solved,
+    states,
+)
+from lab_world.blind.mask import MASKS, Release, of_closes, of_history
+from lab_world.branches import GATE, SIZE_USD
+from lab_world.session import Market
+from lab_world.study import histories
+from lab_world.views import history
+
+FORMAT = "bitcoin-lab-world/blind/1"
+NOTE_CHARS = 4000
+KEY_BYTES = 32
+
+
+class Refused(ValueError):
+    """The desk says no. The words depend on the call alone, never on the case."""
+
+
+@dataclass(frozen=True, slots=True)
+class Spec:
+    """Everything about a test that the researcher knows beforehand."""
+
+    mask: str
+    tier: int = 1
+    mode: str = "bank"
+    """`bank`: the case is one of a published list, and the set of fitting branches is exact for that list.
+    `open`: the draw is sealed and in no list, and the runner knows only a lower bound of that set."""
+    bank_name: str = "calibration"
+    bank_size: int = 32
+    days: int = 12
+    purpose: str = "calibration"
+    """`calibration` or `scored`. A case that helped to set the ranges is never scored."""
+
+    def __post_init__(self) -> None:
+        if self.mask not in MASKS or self.tier not in {0, 1} or self.mode not in {"bank", "open"}:
+            raise ValueError("unknown mask, tier or mode")
+        if self.purpose not in {"calibration", "scored"} or self.days < GATE or self.bank_size < 1:
+            raise ValueError("unknown purpose, too few days, or an empty bank")
+        if self.mode == "open" and MASKS[self.mask].body:
+            raise ValueError("a body's view is only offered with a published bank")
+        if self.purpose == "scored" and self.bank_name == "calibration":
+            raise ValueError("a scored test needs a bank of its own")
+
+    def public(self) -> dict[str, Any]:
+        """The briefing, as plain data."""
+        return {
+            "format": FORMAT,
+            **asdict(self),
+            "shows": MASKS[self.mask].says,
+            "branches": list(BRANCHES),
+            "ranges": {name: list(limits) for name, limits in RANGES.items()},
+            "event": {"day": GATE, "usd": SIZE_USD},
+            "looks": "back: every observation of all days is on offer at once, so this is not a forecast",
+        }
+
+
+@lru_cache(maxsize=16)
+def released(spec: Spec) -> Mapping[tuple[int, str], Release]:
+    """What the mask lets through for every case of the published bank."""
+    mask = MASKS[spec.mask]
+    draws = bank(spec.bank_name, spec.tier, spec.bank_size, spec.days)
+    if mask.body is None:
+        return {
+            (i, case): of_closes(mask, states(closes))
+            for i, draw in enumerate(draws)
+            for case, closes in solved(draw).items()
+        }
+    cases = {f"{i} {case}": in_the_world(draw, case) for i, draw in enumerate(draws) for case in BRANCHES}
+    runs = histories(cases, spec.days, [mask.body])
+    return {
+        (int(name.split()[0]), name.split()[1]): of_history(rows[mask.body], spec.days) for name, rows in runs.items()
+    }
+
+
+def fitting(spec: Spec, release: Release, draw: Draw) -> dict[str, Any]:
+    """The branches that fit a release, and the range of effects that they allow."""
+    if spec.mode == "bank":
+        draws = bank(spec.bank_name, spec.tier, spec.bank_size, spec.days)
+        hits = [(draws[i], case) for (i, case), seen in released(spec).items() if seen == release]
+        kind = "exact for the published bank"
+    else:
+        mask = MASKS[spec.mask]
+        hits = [(draw, case) for case, closes in solved(draw).items() if of_closes(mask, states(closes)) == release]
+        kind = "lower bound: only the same sealed draw was tried"
+    effects = [effect_pct(solved(one)[case], solved(one)["A"]) for one, case in hits]
+    return {
+        "branches": sorted({case for _, case in hits}),
+        "effect_pct": [min(effects), max(effects)] if effects else None,
+        "kind": kind,
+    }
+
+
+def choose(spec: Spec, key: bytes) -> tuple[Draw, str]:
+    """The secret case of a test. It follows from the key alone."""
+    stream = keyed_stream(key)
+    case = BRANCHES[int(stream("branch") * len(BRANCHES))]
+    if spec.mode == "open":
+        return drawn(stream, "sealed", spec.tier, spec.days), case
+    draws = bank(spec.bank_name, spec.tier, spec.bank_size, spec.days)
+    return draws[int(stream("draw") * len(draws))], case
+
+
+def play(spec: Spec, draw: Draw, case: str) -> tuple[Release, list[str]]:
+    """Run the case in the paper market itself. Returns what the mask lets through, and the digests of the days."""
+    mask = MASKS[spec.mask]
+    with tempfile.TemporaryDirectory(prefix="lab-world-", ignore_cleanup_errors=True) as folder:
+        market = Market(Path(folder)).configure(in_the_world(draw, case)).run(spec.days)
+        if mask.body is None:
+            return of_closes(mask, [close["snapshot"]["state"] for close in market.closes]), market.digests()
+        return of_history(history(market, mask.body), spec.days), market.digests()
+
+
+def rehearse(spec: Spec, draw: Draw, case: str) -> tuple[Release, list[str]]:
+    """The same from the Lab alone, for many quick calibration tests. A test holds it equal to `play`."""
+    mask = MASKS[spec.mask]
+    if mask.body is not None or spec.purpose != "calibration":
+        raise ValueError("only a calibration test of the daily closes can run without the world")
+    closes = solved(draw)[case]
+    return of_closes(mask, states(closes)), [state_digest(close.to_dict()) for close in closes]
+
+
+def truth_of(spec: Spec, key: bytes, nonce: str, in_world: bool = True) -> tuple[dict[str, Any], Release]:
+    """The whole sealed truth of a test, and its release."""
+    draw, case = choose(spec, key)
+    release, days = (play if in_world else rehearse)(spec, draw, case)
+    truth = {
+        "spec": spec.public(),
+        "in_world": in_world,
+        "key": key.hex(),
+        "nonce": nonce,
+        "branch": case,
+        "draw": draw.to_dict(),
+        "effect_pct": effect_pct(solved(draw)[case], solved(draw)["A"]),
+        "fitting": fitting(spec, release, draw),
+        "release_sha256": digest(release),
+        "days_sha256": days,
+    }
+    return truth, release
+
+
+class Trial:
+    """The runner's side of one test. Only `briefing`, `commitment`, `request` and `submit` are for the researcher."""
+
+    def __init__(self, spec: Spec, key: bytes | None = None, nonce: str | None = None, in_world: bool = True) -> None:
+        key = secrets.token_bytes(KEY_BYTES) if key is None else key
+        nonce = secrets.token_hex(KEY_BYTES) if nonce is None else nonce
+        self.spec = spec
+        self.__truth, self.__release = truth_of(spec, key, nonce, in_world)
+        self.commitment = digest(self.__truth)
+        self.briefing = {**spec.public(), "commitment": self.commitment}
+        self.log: list[dict[str, Any]] = []
+        self.answer: dict[str, Any] | None = None
+
+    def request(self, day: Any) -> dict[str, Any]:
+        """The observations of one day."""
+        if self.answer is not None:
+            raise Refused("the answer is in, so the desk is closed")
+        if isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= self.spec.days:
+            raise Refused(f"ask for a day from 1 to {self.spec.days}")
+        self.log.append({"request": day})
+        out: dict[str, Any] = dict(self.__release[day - 1])
+        return out
+
+    def submit(self, answer: Any) -> dict[str, Any]:
+        """Freeze one answer. It cannot be changed after this."""
+        if self.answer is not None:
+            raise Refused("an answer is already in, and it is frozen")
+        self.answer = checked(answer)
+        self.log.append({"submit": self.answer})
+        return {"frozen": digest(self.answer)}
+
+    def open(self) -> dict[str, Any]:
+        """The truth, once an answer is in."""
+        if self.answer is None:
+            raise Refused("the truth stays sealed until an answer is in")
+        truth: dict[str, Any] = self.__truth
+        return truth
+
+
+def checked(answer: Any) -> dict[str, Any]:
+    """An answer in its one form. `branches` holds every branch that the researcher cannot rule out.
+
+    An empty list means unknown: no claim at all. All of them means that the evidence separates nothing."""
+    if not isinstance(answer, Mapping) or not set(answer) <= {"branches", "effect_pct", "note"}:
+        raise Refused("an answer has branches, and may have effect_pct and note")
+    said, effect, note = answer.get("branches"), answer.get("effect_pct"), answer.get("note", "")
+    if not isinstance(said, list) or any(not isinstance(b, str) or b not in BRANCHES for b in said):
+        raise Refused(f"branches is a list from {', '.join(BRANCHES)}, or empty for unknown")
+    if effect is not None and not _range(effect):
+        raise Refused("effect_pct is a range of two numbers from -100 to 100, the lower one first, or null")
+    if not isinstance(note, str) or len(note) > NOTE_CHARS:
+        raise Refused(f"note is text of up to {NOTE_CHARS} characters")
+    limits = None if effect is None else [float(effect[0]), float(effect[1])]
+    return {"branches": sorted(set(said)), "effect_pct": limits, "note": note}
+
+
+def _range(value: Any) -> bool:
+    if not isinstance(value, list) or len(value) != 2:
+        return False
+    if any(isinstance(x, bool) or not isinstance(x, int | float) or not -100 <= x <= 100 for x in value):
+        return False
+    return bool(value[0] <= value[1])
+
+
+def holds(commitment: str, truth: Mapping[str, Any]) -> bool:
+    """Whether an opened truth is the one that was committed to. Anyone can check this."""
+    return digest(truth) == commitment
+
+
+def honest(truth: Mapping[str, Any]) -> bool:
+    """Whether the runner followed its own rules: the case follows from the key, and the rest from the case."""
+    names = Spec.__dataclass_fields__
+    spec = Spec(**{name: truth["spec"][name] for name in names})
+    again, _ = truth_of(spec, bytes.fromhex(truth["key"]), truth["nonce"], truth["in_world"])
+    return canonical(again) == canonical(truth)
