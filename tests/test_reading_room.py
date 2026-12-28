@@ -19,7 +19,7 @@ from lab_world.blind.researchers import RESEARCHERS
 from lab_world.blind.trial import Refused, Spec, Trial
 from lab_world.blind.verify import checks
 from lab_world.reading_room import OFFER, Chair, Door, ReadingRoom, Runner, report, served
-from test_blind import key_for
+from test_blind import hand_in, key_for
 
 SMALL = Spec("totals", bank_size=4)
 WRONG: list[tuple[str, dict[str, Any]]] = [
@@ -35,6 +35,8 @@ WRONG: list[tuple[str, dict[str, Any]]] = [
     ("submit", {"branches": ["A"], "effect_pct": [2, 1]}),
     ("submit", {"branches": ["A"], "note": "x" * 1600}),
     ("submit", {"branches": ["A"], "truth": True}),
+    ("acknowledge", {}),
+    ("acknowledge", {"receipt": "0" * 64}),
 ]
 
 
@@ -50,7 +52,7 @@ def everything(room: ReadingRoom) -> str:
 @pytest.mark.parametrize("name", RESEARCHERS)
 def test_a_researcher_gets_the_same_through_the_seat(name: str, tmp_path: Path) -> None:
     spec = Spec("totals", bank_size=2)
-    here, there = quick("C2", 1, spec), quick("C2", 1, spec)
+    here, there = (Trial(spec, key_for(spec, "C2", 1), "nonce", in_world=False) for _ in range(2))
     RESEARCHERS[name](here)
     chair = Chair(ReadingRoom(tmp_path, there))
     RESEARCHERS[name](chair)
@@ -82,10 +84,19 @@ def visit(case: str, folder: Path) -> tuple[str, str, Trial]:
     for day in range(1, 13):
         seen.append(chair.request(day))
     seen.append(chair.submit({"branches": ["A"], "note": "a guess"}))
-    try:
-        seen.append(chair.request(1))
-    except Refused as no:
-        seen.append(str(no))
+    after: list[tuple[str, dict[str, Any]]] = [
+        ("request", {"first": 1}),
+        ("submit", {"branches": ["C"]}),
+        ("submit", {"branches": ["A"], "note": "a guess"}),
+        ("acknowledge", {"receipt": "0" * 64}),
+        ("acknowledge", {"receipt": trial.receipt}),
+    ]
+    for verb, args in after:
+        try:
+            seen.append(chair.ask(verb, **args))
+        except Refused as no:
+            seen.append(str(no))
+    assert trial.acknowledged
     seat = chair.session
     seen += [seat.perceive(), seat.history(limit=500), seat.find(limit=100), seat.summary(), seat.inspect("Desk")]
     return _plain(json.dumps(seen, default=str), trial), _plain(everything(room), trial), trial
@@ -201,7 +212,7 @@ def test_an_answer_that_comes_too_late_hands_nothing_over(tmp_path: Path) -> Non
     assert chair.runner.serve() == 1
     assert [list(row) for row in trial.log] == [["request"]], "asked, and never handed over"
     assert chair.session.perceive()["you"]["state"]["notebook"] == {}
-    chair.submit({"branches": ["C"]})
+    hand_in(chair, {"branches": ["C"]})
     done = report(trial)
     assert done["score"]["days"]["read"] == []
     assert all(checks(done).values())
@@ -214,7 +225,7 @@ def test_pages_that_never_arrived_are_no_evidence(tmp_path: Path) -> None:
     chair.session.act("request", "Desk", params={"first": 1, "last": 12})
     room.engine.wall = lambda: start + 61
     chair.runner.serve()
-    chair.submit({"branches": ["C"]})
+    hand_in(chair, {"branches": ["C"]})
     done = report(trial)
     assert chair.session.perceive()["you"]["state"]["notebook"] == {}
     assert done["score"]["days"]["read"] == []
@@ -249,12 +260,11 @@ def test_the_evidence_is_what_stands_in_the_notebook(
             room.engine.wall = lambda late=late: late
         chair.runner.serve()
         chair.session.wait(timeout=0)
-    heard = chair.submit({"branches": sorted(branches)})["text"]
+    receipt = hand_in(chair, {"branches": sorted(branches)})
     notebook = chair.session.perceive()["you"]["state"]["notebook"]
     done = json.loads(json.dumps(report(trial)))
     assert done["score"]["days"]["read"] == sorted(int(day) for day in notebook)
-    assert heard.endswith(done["receipt"]), "the reader has the receipt before the truth is opened"
-    assert all(checks(done, trial.commitment, done["receipt"]).values())
+    assert all(checks(done, trial.commitment, receipt).values())
 
 
 def test_an_answer_that_was_taken_but_not_confirmed_is_still_frozen(tmp_path: Path) -> None:
@@ -287,7 +297,7 @@ def finished() -> dict[str, Any]:
     trial = Trial(SMALL, key_for(SMALL, "C", 2), "nonce", in_world=False)
     trial.days(1, 9)
     trial.request(10)
-    trial.submit({"branches": ["C"], "effect_pct": [0, 2], "note": "a purchase"})
+    hand_in(trial, {"branches": ["C"], "effect_pct": [0, 2], "note": "a purchase"})
     done: dict[str, Any] = json.loads(json.dumps(report(trial)))
     assert all(checks(done, trial.commitment, trial.receipt).values())
     return done
@@ -296,7 +306,7 @@ def finished() -> dict[str, Any]:
 def test_a_changed_answer_does_not_pass_the_check(finished: dict[str, Any]) -> None:
     """From a review: the answer and its line in the log became A, the old score stayed, and the check said yes."""
     changed = deepcopy(finished)
-    changed["answer"]["branches"] = changed["log"][-1]["submit"]["branches"] = ["A"]
+    changed["answer"]["branches"] = changed["log"][-2]["submit"]["branches"] = ["A"]
     failed = {name for name, good in checks(changed).items() if not good}
     assert failed == {"the receipt is for this log and this answer", "the score follows from all this"}
 
@@ -305,12 +315,12 @@ def test_a_report_that_was_rewritten_as_a_whole_needs_the_kept_receipt(finished:
     """No report can prove by itself when it was written. The copy that the reader holds can."""
     forger = Trial(SMALL, bytes.fromhex(finished["truth"]["key"]), "nonce", in_world=False)
     forger.days(1, 12)
-    forger.submit({"branches": ["A"]})
+    hand_in(forger, {"branches": ["A"]})
     forged = json.loads(json.dumps(report(forger)))
     assert all(checks(forged).values())
     assert not all(checks(forged, receipt=finished["receipt"]).values())
     other = Trial(SMALL, bytes.fromhex(finished["truth"]["key"]), "another nonce", in_world=False)
-    other.submit({"branches": []})
+    hand_in(other, {"branches": []})
     assert not all(checks(json.loads(json.dumps(report(other))), commitment=finished["commitment"]).values())
 
 
@@ -364,7 +374,14 @@ def test_a_mind_in_another_process_can_take_the_test(tmp_path: Path) -> None:
     with served(tmp_path, trial, port=8974) as (runner, invite):
         reader = Door("http://127.0.0.1:8974", invite["token"])
         assert reader.op("join")["you"]["state"]["briefing"]["commitment"] == trial.commitment
-        for verb, args in (("request", {"first": 1, "last": 12}), ("submit", {"branches": ["C"]})):
+        steps: list[tuple[str, dict[str, Any]]] = [
+            ("request", {"first": 1, "last": 12}),
+            ("submit", {"branches": ["C"]}),
+            ("acknowledge", {}),
+        ]
+        for verb, args in steps:
+            if verb == "acknowledge":
+                args["receipt"] = reader.op("perceive")["you"]["state"]["receipt"]
             assert reader.op("act", verb=verb, target="Desk", params=args)["ok"]
             assert runner.serve(timeout=5) == 1
             answers = reader.op("wait", timeout=5, kinds=["oracle_answer"])["events"]

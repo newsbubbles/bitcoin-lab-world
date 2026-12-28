@@ -40,6 +40,13 @@ def key_for(spec: Spec, case: str, draw: int | None = None) -> bytes:
     raise AssertionError
 
 
+def hand_in(desk: Any, answer: dict[str, Any]) -> str:
+    """The one answer, and its receipt said back."""
+    receipt: str = desk.submit(answer)["receipt"]
+    desk.acknowledge(receipt)
+    return receipt
+
+
 def ask(spec: Spec, researcher: Any, key: bytes = KEY) -> tuple[Trial, dict[str, Any]]:
     trial = Trial(spec, key, "nonce", in_world=MASKS[spec.mask].body is not None)
     researcher(trial)
@@ -146,7 +153,7 @@ def talk(trial: Trial) -> list[Any]:
             out.append(trial.submit(wrong))
         except Refused as no:
             out.append(str(no))
-    out.append(list(trial.submit({"branches": ["A"]})))
+    hand_in(trial, {"branches": ["A"]})
     return out
 
 
@@ -167,7 +174,7 @@ def test_the_sealed_truth_is_not_on_the_desk() -> None:
     with pytest.raises(Refused, match="sealed"):
         trial.open()
     text = json.dumps(trial.briefing) + json.dumps([trial.request(day) for day in range(1, 13)])
-    trial.submit({"branches": []})
+    hand_in(trial, {"branches": []})
     truth = trial.open()
     for secret in (truth["key"], truth["nonce"], truth["release_sha256"], *truth["days_sha256"]):
         assert secret not in text
@@ -185,7 +192,7 @@ def test_an_answer_is_frozen_and_closes_the_desk() -> None:
 
 def test_equal_cases_have_other_commitments() -> None:
     trial = Trial(Spec("totals", bank_size=3))
-    trial.submit({"branches": []})
+    hand_in(trial, {"branches": []})
     truth = trial.open()
     assert digest(truth) == trial.commitment
     assert Trial(trial.spec, bytes.fromhex(truth["key"])).commitment != trial.commitment, "the nonce hides equal cases"
@@ -257,7 +264,7 @@ def test_what_was_offered_and_what_arrived_are_two_things() -> None:
         trial = Trial(spec, key_for(spec, "C", 2), in_world=False)
         if asked:
             trial.days(1, asked)
-        trial.submit({"branches": ["C"]})
+        hand_in(trial, {"branches": ["C"]})
         found = trial.score()
         assert found["days"] == {"read": list(range(1, asked + 1)), "offered": 12, "complete": asked == 12}
         assert found["read"]["fitting"] == open_
@@ -279,7 +286,7 @@ def test_the_set_of_what_arrived_is_exact(days: set[int], n: int, mask: str) -> 
     spec = Spec(mask, bank_size=4)
     trial = Trial(spec, n.to_bytes(32, "big"), in_world=False)
     pages = {day: trial.request(day) for day in days}
-    trial.submit({"branches": []})
+    hand_in(trial, {"branches": []})
     found = trial.score()
     fits = {case for (_, case), rows in released(spec).items() if all(rows[day - 1] == pages[day] for day in days)}
     assert found["read"]["fitting"] == sorted(fits)

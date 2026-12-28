@@ -1,7 +1,8 @@
 """One blind test, from the draw to the opened truth.
 
-Order: the runner draws and runs the case, publishes the commitment, answers requests, freezes one answer, and only then
-opens the truth. Everything is worked out before the first request, so no reply takes longer for one case than another.
+Order: the runner draws and runs the case, publishes the commitment, answers requests, freezes one answer and gives a
+receipt for it. The researcher says the receipt back, and only then the truth can be opened. Everything is worked
+out before the first request, so no reply takes longer for one case than another.
 """
 
 import secrets
@@ -37,7 +38,7 @@ from lab_world.session import Market
 from lab_world.study import histories
 from lab_world.views import history
 
-FORMAT = "bitcoin-lab-world/blind/2"
+FORMAT = "bitcoin-lab-world/blind/3"
 NOTE_CHARS = 1500
 KEY_BYTES = 32
 
@@ -195,7 +196,7 @@ def receipt_of(commitment: str, log: Sequence[Mapping[str, Any]]) -> str:
 class Trial:
     """The runner's side of one test.
 
-    Only `briefing`, `commitment`, `request`, `days` and `submit` are for the researcher."""
+    Only `briefing`, `commitment`, `request`, `days`, `submit` and `acknowledge` are for the researcher."""
 
     def __init__(self, spec: Spec, key: bytes | None = None, nonce: str | None = None, in_world: bool = True) -> None:
         key = secrets.token_bytes(KEY_BYTES) if key is None else key
@@ -207,13 +208,14 @@ class Trial:
         self.log: list[dict[str, Any]] = []
         self.answer: dict[str, Any] | None = None
         self.receipt: str | None = None
+        self.acknowledged = False
 
     def again(self) -> "Trial":
         """The same case for another researcher, with an empty log. For calibration, where the case is no secret."""
         if self.spec.purpose != "calibration":
             raise Refused("a scored case is used once")
         other = copy(self)
-        other.log, other.answer, other.receipt = [], None, None
+        other.log, other.answer, other.receipt, other.acknowledged = [], None, None, False
         return other
 
     def request(self, day: Any) -> dict[str, Any]:
@@ -244,18 +246,32 @@ class Trial:
         self.log.append({"handed": [first, last], "sha256": page_digest(self.__release, first, last)})
 
     def submit(self, answer: Any) -> dict[str, Any]:
-        """Freeze one answer. It cannot be changed after this. The researcher gets a receipt."""
-        if self.answer is not None:
-            raise Refused("an answer is already in, and it is frozen")
-        self.answer = checked(answer)
-        self.log.append({"submit": self.answer})
-        self.receipt = receipt_of(self.commitment, self.log)
+        """Freeze one answer. It cannot be changed after this. The researcher gets a receipt.
+
+        The reply can be lost on the way, so the same answer again gets the same receipt and changes nothing."""
+        given = checked(answer)
+        if self.answer is None:
+            self.answer = given
+            self.log.append({"submit": given})
+            self.receipt = receipt_of(self.commitment, self.log)
+        elif given != self.answer:
+            raise Refused("an answer is already in, and it is frozen. The same answer again gets its receipt again")
         return {"receipt": self.receipt}
 
-    def open(self) -> dict[str, Any]:
-        """The truth, once an answer is in."""
+    def acknowledge(self, receipt: Any) -> None:
+        """The researcher says its receipt back, which shows that it arrived. The truth stays sealed until then."""
         if self.answer is None:
-            raise Refused("the truth stays sealed until an answer is in")
+            raise Refused("there is no answer yet, so there is no receipt")
+        if receipt != self.receipt:
+            raise Refused("that is not the receipt of this answer")
+        if not self.acknowledged:
+            self.acknowledged = True
+            self.log.append({"acknowledged": receipt})
+
+    def open(self) -> dict[str, Any]:
+        """The truth, once an answer is in and the researcher has its receipt."""
+        if not self.acknowledged:
+            raise Refused("the truth stays sealed until an answer is in and its receipt was said back")
         truth: dict[str, Any] = self.__truth
         return truth
 

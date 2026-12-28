@@ -30,9 +30,9 @@ def checks(report: Any, commitment: str | None = None, receipt: str | None = Non
         return {"the case can be drawn again from its key": False}
 
     def in_order() -> bool:
-        """Questions, what was handed over for them, and one answer at the end."""
+        """Questions, what was handed over for them, one answer, and its receipt said back at the end."""
         asked: list[Any] = []
-        for row in log[:-1]:
+        for row in log[:-2]:
             if set(row) == {"request"}:
                 asked.append(row["request"])
             elif set(row) == {"handed", "sha256"} and row["handed"] in asked:
@@ -41,7 +41,8 @@ def checks(report: Any, commitment: str | None = None, receipt: str | None = Non
                     return False
             else:
                 return False
-        return set(log[-1]) == {"submit"} and all(_is_row_of_days(row, spec.days) for row in _rows(log))
+        ended = set(log[-2]) == {"submit"} and log[-1] == {"acknowledged": report["receipt"]}
+        return ended and all(_is_row_of_days(row, spec.days) for row in _rows(log))
 
     found = {
         "the opened truth is the one that was committed to": lambda: digest(truth) == report["commitment"],
@@ -51,9 +52,9 @@ def checks(report: Any, commitment: str | None = None, receipt: str | None = Non
         ),
         "the log is in order, and its pages are this case's": in_order,
         "the answer is the one in the log": lambda: (
-            canonical(answer) == canonical(checked(answer)) == canonical(log[-1]["submit"])
+            canonical(answer) == canonical(checked(answer)) == canonical(log[-2]["submit"])
         ),
-        "the receipt is for this log and this answer": lambda: report["receipt"] == receipt_of(digest(real), log),
+        "the receipt is for this log and this answer": lambda: report["receipt"] == receipt_of(digest(real), log[:-1]),
         "the score follows from all this": lambda: (
             canonical(report["score"])
             == canonical(score(checked(answer), real, evidence_of(spec, release, Draw.from_dict(real["draw"]), log)))

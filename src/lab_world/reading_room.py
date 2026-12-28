@@ -45,6 +45,12 @@ OFFER = [
         },
         "timeout": 60,
     },
+    {
+        "verb": "acknowledge",
+        "doc": "Say the receipt of your answer back, once you have written it down. Only then can the truth be opened",
+        "params": {"receipt": "the 64 characters that came back with your answer"},
+        "timeout": 60,
+    },
 ]
 LIMITS = {"per_hour": 600, "max_open": 1, "max_chars": 20_000, "verbs": [str(verb["verb"]) for verb in OFFER]}
 BROKEN = "the desk cannot read that"
@@ -77,20 +83,26 @@ class Runner:
                 self.line.answer(call["request"], text, data=data, ok=ok)
             except Rejected:
                 continue  # it lapsed while we worked: the reader was told so, and may ask again
-            if data:
+            if ok and call["verb"] == "request":
                 self.trial.handed(data[0]["day"], data[-1]["day"])  # the world took it into the reader's notebook
         return len(calls)
 
-    def reply(self, verb: str, args: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]] | None, bool]:
-        """The words, the observations, and whether it worked. The words depend on the call alone."""
+    def reply(self, verb: str, args: Mapping[str, Any]) -> tuple[str, Any, bool]:
+        """The words, the observations or the receipt, and whether it worked. The words depend on the call alone."""
         try:
             if verb == "request":
                 first, last = _day(args.get("first")), _day(args.get("last", args.get("first")))
                 days = self.trial.look_up(first, last)
                 return f"days {first} to {last}, also in your notebook (you.state.notebook)", days, True
             if verb == "submit":
-                receipt = self.trial.submit(dict(args))["receipt"]
-                return f"your answer is in, and the desk is closed. Your receipt: {receipt}", None, True
+                given = self.trial.submit(dict(args))
+                says = (
+                    "your answer is in, and no more days are handed out. Write this receipt down in notes of your own, "
+                )
+                return f"{says}then do `acknowledge` with it: {given['receipt']}", given, True
+            if verb == "acknowledge":
+                self.trial.acknowledge(args.get("receipt"))
+                return "your receipt is acknowledged, and the test is over", None, True
         except Refused as no:
             return str(no), None, False
         return BROKEN, None, False
@@ -158,7 +170,11 @@ class Chair:
         return page
 
     def submit(self, answer: Any) -> dict[str, Any]:
-        return self.ask("submit", **answer)
+        given: dict[str, Any] = self.ask("submit", **answer)["data"]
+        return given
+
+    def acknowledge(self, receipt: Any) -> None:
+        self.ask("acknowledge", receipt=receipt)
 
 
 class Door:
@@ -251,11 +267,16 @@ def words(briefing: Mapping[str, Any]) -> str:
     return (
         "You take a blind test about a simulated market. Exactly one of these happened on day "
         f"{event['day']}, with ${event['usd']:,}. {branches} {listed}"
+        "Before anything else, write the commitment from you.state.briefing down in notes of your own, outside this "
+        "world. "
         f"The desk shows, for each of {days} days: {briefing['shows']}. "
         f"Do `request` on the Desk with first=1 and last={days} to get all of it; it is then in your notebook "
         "(you.state.notebook). Work out which branches the evidence cannot rule out. "
         "Then do `submit` on the Desk, once, with that list. A list with every branch that fits is right, even when "
         "it is long: a shorter one claims more than the evidence shows. An empty list means unknown. "
+        "You get a receipt for your answer, also in you.state.receipt. Write it down in the same notes. "
+        "Then do `acknowledge` on the Desk with the receipt. The test only "
+        "counts after that. If no receipt comes, do `submit` again with exactly the same answer. "
         "The exact rules are in you.state.briefing. Its commitment is the digest of the sealed truth, which is not in "
         "this world."
     )
@@ -263,15 +284,15 @@ def words(briefing: Mapping[str, Any]) -> str:
 
 def report(trial: Trial) -> dict[str, Any]:
     """Everything about a finished test, with the truth opened. For the runner's files, never for the room."""
-    truth = trial.open()
-    if trial.answer is None:
-        raise Refused("no answer is in")
+    return {**unscored(trial), "truth": trial.open(), "score": trial.score()}
+
+
+def unscored(trial: Trial) -> dict[str, Any]:
+    """What there is to show of a test while its truth is sealed. Nothing in it says anything about the case."""
     return {
         "briefing": trial.briefing,
         "commitment": trial.commitment,
         "log": trial.log,
         "answer": trial.answer,
         "receipt": trial.receipt,
-        "truth": truth,
-        "score": trial.score(),
     }

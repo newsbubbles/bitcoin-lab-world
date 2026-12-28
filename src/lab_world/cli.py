@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -19,7 +20,7 @@ from lab_world.blind.mask import MASKS
 from lab_world.blind.trial import Spec, Trial
 from lab_world.blind.verify import checks
 from lab_world.branches import BRANCHES, DAYS, branch
-from lab_world.reading_room import report, served
+from lab_world.reading_room import report, served, unscored
 from lab_world.session import Market, ReplayMismatch, replay
 
 SEED = 42
@@ -113,9 +114,19 @@ def _test(args: argparse.Namespace) -> int:
         sys.stdout.flush()
         while trial.answer is None:
             runner.serve(timeout=20)
-    # This goes out before the truth is opened, and the reader already has the same receipt.
-    _write(args.folder / "receipt.json", _json({"commitment": trial.commitment, "receipt": trial.receipt}))
-    print(f"receipt     {trial.receipt}")
+        _write(args.folder / "receipt.json", _json({"commitment": trial.commitment, "receipt": trial.receipt}))
+        print(f"receipt     {trial.receipt}")
+        print(f"the truth stays sealed until the reader says this receipt back, for up to {args.patience:g} minutes")
+        sys.stdout.flush()
+        end = time.monotonic() + 60 * args.patience
+        while not trial.acknowledged and (left := end - time.monotonic()) > 0:
+            runner.serve(timeout=min(20, left))
+    if not trial.acknowledged:
+        _write(args.folder / "unscored.json", _json(unscored(trial)))
+        print(
+            "NOT SCORED: nobody said the receipt back, so nothing shows that the reader has it. The truth stayed sealed"
+        )
+        return 1
     done = report(trial)
     _write(args.folder / "report.json", _json(done))
     print(_json(done["score"]), end="")
@@ -176,6 +187,9 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--purpose", choices=("calibration", "scored"), default="calibration")
     one.add_argument("--bank", default="calibration", help="name of the published list. A scored test needs a new one")
     one.add_argument("--port", type=int, default=8973)
+    one.add_argument(
+        "--patience", type=float, default=60, help="minutes to wait for the receipt after the answer. Then no score"
+    )
 
     one = command("check", _check, "work out a finished test again and compare all of it, as anyone can")
     one.add_argument("report", type=Path)

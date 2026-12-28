@@ -1,6 +1,6 @@
 """Researchers without a mind. They test the runner, and they set the mark that a real researcher has to beat.
 
-Each one gets a desk with a briefing, `request` and `submit`, and nothing else.
+Each one gets a desk with a briefing, `request`, `submit` and `acknowledge`, and nothing else.
 """
 
 from collections.abc import Callable, Mapping
@@ -25,12 +25,19 @@ class Desk(Protocol):
 
     def submit(self, answer: Any) -> dict[str, Any]: ...
 
+    def acknowledge(self, receipt: Any) -> None: ...
+
 
 Researcher = Callable[[Desk], None]
 
 
 def _all_days(desk: Desk) -> list[dict[str, Any]]:
     return [desk.request(day) for day in range(1, desk.briefing["days"] + 1)]
+
+
+def _hand_in(desk: Desk, answer: Mapping[str, Any]) -> None:
+    """The one answer, and its receipt said back."""
+    desk.acknowledge(desk.submit(answer)["receipt"])
 
 
 def by_list(desk: Desk) -> None:
@@ -40,8 +47,9 @@ def by_list(desk: Desk) -> None:
     draws = bank(spec.bank_name, spec.tier, spec.bank_size, spec.days)
     hits = [(draws[i], case) for (i, case), rows in released(spec).items() if rows == seen]
     effects = [effect_pct(solved(draw)[case], solved(draw)["A"]) for draw, case in hits]
-    desk.submit(
-        {"branches": sorted({case for _, case in hits}), "effect_pct": [min(effects), max(effects)] if hits else None}
+    _hand_in(
+        desk,
+        {"branches": sorted({case for _, case in hits}), "effect_pct": [min(effects), max(effects)] if hits else None},
     )
 
 
@@ -49,7 +57,7 @@ def by_holdings(desk: Desk) -> None:
     """Reads who gained and who lost coins on the gate day. It needs the totals, and says unknown without them."""
     before, after = desk.request(GATE - 1), desk.request(GATE)
     if "holdings_btc" not in after:
-        desk.submit({"branches": [], "note": "the mask does not show who holds the coins"})
+        _hand_in(desk, {"branches": [], "note": "the mask does not show who holds the coins"})
         return
     change = {who: after["holdings_btc"][who] - before["holdings_btc"][who] for who in after["holdings_btc"]}
     if change["inst"] < SEEN_COINS:
@@ -58,26 +66,26 @@ def by_holdings(desk: Desk) -> None:
         found = {"branches": ["C"]}
     else:
         found = {"branches": ["C2", "D"], "effect_pct": [0.0, 0.0]}
-    desk.submit(found)
+    _hand_in(desk, found)
 
 
 def by_price_jump(desk: Desk) -> None:
     """The simple baseline: a big move on the event day means a purchase, a small one means nothing."""
     rows = _all_days(desk)[:GATE]
     if "price_usd" not in rows[0]:
-        desk.submit({"branches": []})
+        _hand_in(desk, {"branches": []})
         return
     prices = [row["price_usd"] for row in rows]
     moves = [100 * (b / a - 1) for a, b in pairwise(prices)]
     usual, last = moves[:-1], moves[-1]
     jump, spread = last - mean(usual), 2 * stdev(usual)
     found = ["C"] if jump > spread else ["A"]
-    desk.submit({"branches": found, "effect_pct": [jump - spread, jump + spread]})
+    _hand_in(desk, {"branches": found, "effect_pct": [jump - spread, jump + spread]})
 
 
 def says_everything(desk: Desk) -> None:
     """Never wrong and never useful. It shows why the excess has to be counted."""
-    desk.submit({"branches": list(BRANCHES), "effect_pct": [-100.0, 100.0]})
+    _hand_in(desk, {"branches": list(BRANCHES), "effect_pct": [-100.0, 100.0]})
 
 
 RESEARCHERS: Mapping[str, Researcher] = {
